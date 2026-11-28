@@ -137,6 +137,36 @@ export function dispatch(i, source) {
       // skip "changes" that didn't move anything, so a plain click doesn't fill the history
       if (!objects.has(i.id) || sameTransform(i.before, i.after)) return;
       return history.execute(new TransformCmd(i.id, i.before, i.after, source));
+
+    
+    // Saves multiple object transformations as one undoable action.
+    case 'transformMany': {
+      const changes = i.changes.filter(
+        (change) =>
+          objects.has(change.id) &&
+          !sameTransform(change.before, change.after)
+      );
+
+      if (!changes.length) return;
+
+      const commands = changes.map(
+        ({ id, before, after }) =>
+          new TransformCmd(id, before, after, source)
+      );
+
+      const verb = {
+        translate: 'Move',
+        rotate: 'Rotate',
+        scale: 'Scale'
+      }[i.mode];
+
+      const label = `${verb} ${changes.length} objects`;
+
+      return history.execute(
+        new BatchCommand(commands, label, source)
+      );
+    }
+
     case 'setColor': {
       if (!objects.has(i.id)) return;
       const oldColor = objects.toData(i.id).color;

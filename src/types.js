@@ -29,10 +29,11 @@
  *   | { type: 'paste' }
  *   | { type: 'deleteSelected' }
  *   | { type: 'transform', id: string, before: Transform, after: Transform }
+ *   | { type: 'transformMany', mode: 'translate'|'rotate'|'scale', changes: {id: string, before: Transform, after: Transform}[] }
  *   | { type: 'setColor', id: string, color: string }
  *   | { type: 'clear' }
- *   | { type: 'zoom', factor: number }       camera only, no history: >1 = closer
- *   | { type: 'orbit', degrees: number }     camera only, no history: + = like dragging left
+ *   | { type: 'zoom', factor: number }
+ *   | { type: 'orbit', degrees: number }
  *   | { type: 'undo' } | { type: 'redo' } | { type: 'save' }} Intent
  */
 

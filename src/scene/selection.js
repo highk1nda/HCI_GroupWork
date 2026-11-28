@@ -22,6 +22,65 @@ const highlights = new Map(); // Stores orange highlight boxes
 /** @type {import('../types.js').Transform | null} */
 let dragBefore = null;
 
+/** Shared transformation point for multiple selected objects. */
+/** @type {THREE.Object3D} */
+let groupPivot;
+
+/** Stores original object positions during group dragging. */
+let groupDrag = null;
+
+/** Places the shared gizmo at the center of selected objects. */
+function resetGroupPivot() {
+  if (!groupPivot || selectedIds.size < 2) return;
+
+  const selected = getAll().map(objects.get).filter(Boolean);
+  if (!selected.length) return;
+
+  groupPivot.position.set(0, 0, 0);
+
+  for (const mesh of selected) {
+    groupPivot.position.add(mesh.position);
+  }
+
+  groupPivot.position.divideScalar(selected.length);
+  groupPivot.quaternion.identity();
+  groupPivot.scale.set(1, 1, 1);
+  groupPivot.updateMatrixWorld(true);
+}
+
+/** Moves, rotates or scales all selected objects together. */
+function previewGroupTransform() {
+  if (!groupDrag) return;
+
+  const { entries, center, dragMode } = groupDrag;
+
+  const translation = groupPivot.position.clone().sub(center);
+  const rotation = groupPivot.quaternion.clone();
+  const scale = groupPivot.scale.clone();
+
+  for (const entry of entries) {
+    const mesh = objects.get(entry.id);
+    if (!mesh) continue;
+
+    mesh.position.copy(entry.position);
+    mesh.quaternion.copy(entry.quaternion);
+    mesh.scale.copy(entry.scale);
+
+    if (dragMode === 'translate') {
+      mesh.position.add(translation);
+    } else if (dragMode === 'rotate') {
+      mesh.position.sub(center).applyQuaternion(rotation).add(center);
+      mesh.quaternion.premultiply(rotation);
+    } else if (dragMode === 'scale') {
+      mesh.position.sub(center).multiply(scale).add(center);
+      mesh.scale.multiply(scale);
+    }
+
+    mesh.updateMatrixWorld(true);
+    highlights.get(entry.id)?.update();
+  }
+}
+
 const listeners = [];
 /** Subscribe: fn runs when the selection or gizmo mode changes. @param {() => void} fn */
 export function onSelectionChange(fn) {
@@ -39,25 +98,94 @@ export function initSelection() {
   gizmo.setMode(mode);
   scene.add(gizmo.getHelper());
 
+  // Create an invisible pivot for transforming multiple objects
+  groupPivot = new THREE.Object3D();
+  scene.add(groupPivot);
+
   gizmo.addEventListener('dragging-changed', (e) => {
     controls.enabled = !e.value; // don't rotate the view while dragging an object
   });
   // One drag = one undo step: snapshot on mouseDown, commit before/after on mouseUp.
+  
+// Save original transforms when dragging starts
   gizmo.addEventListener('mouseDown', () => {
-    dragBefore = selectedId && selectedIds.size === 1
-    ? cloneTransform(objects.toData(selectedId))
-    : null;
+    if (selectedIds.size > 1) {
+      groupPivot.updateMatrixWorld(true);
+
+      groupDrag = {
+        dragMode: mode,
+        center: groupPivot.position.clone(),
+        entries: getAll().filter(objects.has).map((id) => {
+          const mesh = objects.get(id);
+
+          return {
+            id,
+            before: cloneTransform(objects.toData(id)),
+            position: mesh.position.clone(),
+            quaternion: mesh.quaternion.clone(),
+            scale: mesh.scale.clone()
+          };
+        })
+      };
+
+      dragBefore = null;
+    } else {
+      groupDrag = null;
+      dragBefore = selectedId
+        ? cloneTransform(objects.toData(selectedId))
+        : null;
+    }
   });
+
+  // Update the selected objects while dragging
   gizmo.addEventListener('objectChange', () => {
-    highlights.get(selectedId)?.update();
+    if (groupDrag) {
+      previewGroupTransform();
+    } else if (selectedId) {
+      highlights.get(selectedId)?.update();
+    }
   });
+
+  // Save the transformation when dragging finishes
   gizmo.addEventListener('mouseUp', () => {
+    if (groupDrag) {
+      const { dragMode, entries } = groupDrag;
+
+      const changes = entries
+        .filter((entry) => objects.has(entry.id))
+        .map((entry) => ({
+          id: entry.id,
+          before: entry.before,
+          after: cloneTransform(objects.toData(entry.id))
+        }));
+
+      groupDrag = null;
+      resetGroupPivot();
+
+      dispatch({
+        type: 'transformMany',
+        mode: dragMode,
+        changes
+      }, 'mouse');
+
+      return;
+    }
+
+    // Single-object transformation stays unchanged
     if (!selectedId || !dragBefore) return;
+
     const before = dragBefore;
     dragBefore = null;
     const after = cloneTransform(objects.toData(selectedId));
-    dispatch({ type: 'transform', id: selectedId, before, after }, 'mouse');
+
+    dispatch({
+      type: 'transform',
+      id: selectedId,
+      before,
+      after
+    }, 'mouse');
   });
+
 
   objects.onObjectsChange((event, id) => {
   // Remove deleted objects from the selection
@@ -68,6 +196,11 @@ export function initSelection() {
     // Update the orange outline when an object changes
     if (event === 'update') {
       highlights.get(id)?.update();
+
+  // Reposition the group gizmo after undo or redo
+      if (selectedIds.size > 1 && !groupDrag) {
+        resetGroupPivot();
+      }
     }
   });
 
@@ -91,16 +224,42 @@ function initPicking() {
   };
 
   // The gizmo's own pointerdown runs first (registered earlier), so gizmo.axis is fresh here.
+  
+  // Allow Ctrl+click selection even when the gizmo overlaps an object.
+  let pausedGizmoForMulti = false;
+
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button === 0 && (e.ctrlKey || e.metaKey) && gizmo.enabled) {
+      gizmo.enabled = false;
+      pausedGizmoForMulti = true;
+    }
+  }, true);
+
+  // Restore the gizmo after the mouse button is released.
+  const resumeGizmo = () => {
+    if (pausedGizmoForMulti) {
+      gizmo.enabled = true;
+      pausedGizmoForMulti = false;
+    }
+  };
+
+  window.addEventListener('pointerup', resumeGizmo);
+  window.addEventListener('pointercancel', resumeGizmo);
+  window.addEventListener('blur', resumeGizmo);
+
   let down = null;
   el.addEventListener('pointerdown', (e) => {
+    const multiSelect = e.ctrlKey || e.metaKey;
+
     down = {
       x: e.clientX,
       y: e.clientY,
       button: e.button,
-      ctrl: e.ctrlKey || e.metaKey,
-      onGizmo: !!selectedId && gizmo.axis !== null
+      ctrl: multiSelect,
+      onGizmo: !multiSelect && !!selectedId && gizmo.axis !== null
     };
   });
+
   el.addEventListener('pointerup', (e) => {
     const start = down;
     down = null;
@@ -162,9 +321,14 @@ export function setMany(ids) {
     scene.add(helper);
   }
 
-  // Show transform controls only when one object is selected
+
+  // Single object uses its own gizmo.
+  // Multiple objects share a gizmo at their center.
   if (valid.length === 1) {
     gizmo.attach(objects.get(selectedId));
+  } else if (valid.length > 1) {
+    resetGroupPivot();
+    gizmo.attach(groupPivot);
   } else {
     gizmo.detach();
   }

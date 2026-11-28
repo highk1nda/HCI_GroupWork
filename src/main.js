@@ -48,7 +48,7 @@ const refreshStatus = () => {
   const count = getSelectedAll().length;
 
   setBaseStatus(count > 1
-    ? `Selected ${count} objects · Ctrl+click to add/remove · Ctrl+C/X/V · Del delete`
+    ? `Selected ${count} objects · W move · E rotate · R scale · Ctrl+C/X/V · Del delete`
     : id
       ? `Selected ${id} · ${mode} · F focus · Del delete`
       : `Nothing selected · click an object · ${mode}`);
