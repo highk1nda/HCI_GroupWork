@@ -133,6 +133,12 @@ export function wristCenter(hands) {
   return { x: avg(hands.map((h) => h.points[0].x)), y: avg(hands.map((h) => h.points[0].y)) };
 }
 
+/** Palm center from the wrist and four MCP landmarks for hand-swipe tracking. */
+export function palmCenter(hand) {
+  const points = [0, 5, 9, 13, 17].map((index) => hand.points[index]);
+  return { x: avg(points.map((point) => point.x)), y: avg(points.map((point) => point.y)) };
+}
+
 /**
  * Pose features: every point's x, y relative to the wrist center, divided by the palm size.
  * Same pose = same numbers, wherever the hands are and however far from the camera.
@@ -181,6 +187,31 @@ export function handSpread(hands) {
   if (hands.length < 2) return 0;
   const [a, b] = sortHands(hands);
   return dist(a.points[0], b.points[0]) / palmSize(hands);
+}
+
+/** Return a relative XZ-plane object transform from the pinch clutch origin. */
+export function movedTransform(before, origin, center, sensitivity) {
+  return {
+    ...before,
+    position: [
+      before.position[0] + (center.x - origin.x) * sensitivity,
+      before.position[1],
+      before.position[2] + (center.y - origin.y) * sensitivity,
+    ],
+  };
+}
+
+/** Return a uniformly scaled transform, bounded to keep hand-tracking spikes safe. */
+export function scaledTransform(before, ratio, min = 0.2, max = 5) {
+  return {
+    ...before,
+    scale: before.scale.map((value) => Math.max(min, Math.min(max, value * ratio))),
+  };
+}
+
+/** Convert an open-palm horizontal swipe into camera orbit; right-to-left means orbit right. */
+export function orbitSwipeDegrees(previousX, currentX, sensitivity) {
+  return -(currentX - previousX) * sensitivity;
 }
 
 /** Angle in degrees at point b, formed by points a-b-c. */
@@ -251,7 +282,10 @@ export function classifyHandPose(hand, settings = {}) {
   const indexPointed = fingerStates[0].straight;
   const otherCurled = fingerStates.slice(1).filter((finger) => finger.curled).length >= 2;
   const pointingScore = indexPointed && otherCurled ? 1 : 0;
-  const pinch = pinchEnterHit;
+  const indexExtended = tipToMcpRatios[0] > (settings.pinchIndexMin ?? 0.3);
+  const pinch = pinchEnterHit && indexExtended;
+  const pinchForTwoHands = pinchDistance <= (settings.twoHandPinchExit ?? Math.max(pinchExit, pinchEnter + 0.12))
+    && !(lowFingerCount >= 3 && highFingerCount <= 1);
   const fist = lowFingerCount >= 3 && highFingerCount <= 1 && !pinch;
   const open = highFingerCount >= 3 && lowFingerCount <= 1;
   const pointing = pointingScore === 1 && !pinch && !open;
@@ -265,6 +299,7 @@ export function classifyHandPose(hand, settings = {}) {
     pinchDistance,
     pinchScore,
     pinch,
+    pinchForTwoHands,
     fistScore,
     fist,
     openScore,
@@ -285,15 +320,19 @@ export function classifyHands(hands, settings = {}) {
     sourceLabel: hand.sourceLabel ?? null,
     ...classifyHandPose(hand, settings),
   }));
-  const twoPinching = one.length === 2 && one.every((hand) => hand.pinch);
+  const twoPinching = one.length === 2 && one.every((hand) => hand.pinchForTwoHands);
   const patterns = one.map((hand) => hand.pattern);
   const mixed = one.length === 2
     && one[0].pattern !== 'neutral'
     && one[1].pattern !== 'neutral'
     && patterns[0] !== patterns[1];
+  const orbitSwipe = one.length === 2
+    && one.some((hand) => hand.pattern === 'fist')
+    && one.some((hand) => hand.pattern === 'open');
   return {
     hands: one,
     mixed,
+    orbitSwipe,
     conflict: mixed
       ? {
           type: 'mixed',

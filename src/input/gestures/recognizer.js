@@ -1,8 +1,22 @@
 import { FEATURES } from '../../config.js';
 import { dispatch } from '../../intents/dispatcher.js';
+import * as objects from '../../scene/objects.js';
+import * as selection from '../../scene/selection.js';
+import { cloneTransform, sameTransform } from '../../types.js';
 import * as recorder from './recorder.js';
 import * as store from './store.js';
-import { poseFeatures, handSpeed, handSpread, wristCenter, HandLandmarkSmoother, classifyHands } from './features.js';
+import {
+  poseFeatures,
+  handSpeed,
+  handSpread,
+  wristCenter,
+  palmCenter,
+  HandLandmarkSmoother,
+  classifyHands,
+  movedTransform,
+  scaledTransform,
+  orbitSwipeDegrees,
+} from './features.js';
 import { distancesPerShape, pickBest, HoldTrigger, FrameDebouncer } from './poseMatcher.js';
 import { MotionWatcher } from './motionMatcher.js';
 
@@ -17,9 +31,10 @@ const STILL_BELOW = 0.6; // palm sizes per second: below this the hands count as
 const MOVING_ABOVE = 1.2; // above this they count as moving (in between: keep the last state)
 const ZOOM_STEP = 1.25; // discrete zoom, like the + button
 const ORBIT_STEP = 30; // discrete orbit, degrees
-const ORBIT_PER_SCREEN = 240; // continuous orbit: degrees for a hand sweep across the whole view
 const FOLLOW_STILL_MS = 700; // continuous control ends after the hands rest this long
 const MOTION_EVERY = 3; // run DTW every 3rd moving frame
+const SCALE_MIN = 0.2;
+const SCALE_MAX = 5;
 
 let prev = null; // last frame { hands, t }
 let speed = 0; // smoothed hand speed
@@ -35,6 +50,7 @@ let suppressed = false; // Hand settings open: show matches, never create anythi
 let frameNo = 0;
 let lastMotion = null; // latest motion match (kept for the test bars)
 let follow = null; // continuous control: { action, hands, spread, x }
+let semanticControl = null; // active gesture preview, committed once on release
 const poseTrigger = new HoldTrigger();
 const motionTrigger = new HoldTrigger();
 const motions = new MotionWatcher();
@@ -51,6 +67,7 @@ export function setSuppressed(value) {
   poseDebouncer.reset();
   semanticDebouncer.reset();
   follow = null;
+  finishSemanticControl();
 }
 
 /** Subscribe to what the recognizer sees each frame (test mode, hold ring, follow badge). */
@@ -96,6 +113,7 @@ export function onFrame(hands, t) {
   const smoothed =
     tracking && confident.length ? landmarkSmoother.filter(confident, t) : (landmarkSmoother.reset(), []);
   if (!tracking) {
+    finishSemanticControl();
     poseDebouncer.reset();
     semanticDebouncer.reset();
     poseTrigger.reset();
@@ -131,14 +149,21 @@ export function onFrame(hands, t) {
 
   const live = settings.enabled && !suppressed && store.hasAnyGesture();
   const classified = classifyHands(smoothed, settings);
-  const rawSemantic = classified.conflict
-    ? `Left: ${classified.hands.find((h) => h.label === 'Left')?.pattern ?? 'neutral'} / Right: ${classified.hands.find((h) => h.label === 'Right')?.pattern ?? 'neutral'}`
-    : classified.twoHandPinch ? 'two-pinch'
-      : classified.pinch ? 'pinch'
-      : classified.pointing ? 'pointing'
-      : classified.fist ? 'fist'
-      : classified.open ? 'open'
-      : null;
+  const rawSemantic = classified.orbitSwipe
+      ? 'orbit-swipe'
+      : classified.twoHandPinch
+        ? 'two-pinch'
+        : classified.conflict
+        ? `Left: ${classified.hands.find((h) => h.label === 'Left')?.pattern ?? 'neutral'} / Right: ${classified.hands.find((h) => h.label === 'Right')?.pattern ?? 'neutral'}`
+        : classified.pinch
+          ? 'pinch'
+          : classified.pointing
+            ? 'pointing'
+            : classified.fist
+              ? 'fist'
+              : classified.open
+                ? 'open'
+                : null;
   const semanticKey = semanticDebouncer.update(rawSemantic);
   const update = {
     hands: smoothed,
@@ -157,6 +182,12 @@ export function onFrame(hands, t) {
       ...classified,
     },
   };
+
+  if (processSemanticControl(smoothed, classified, semanticKey, settings, update)) {
+    motions.clear();
+    listeners.forEach((fn) => fn(update));
+    return;
+  }
 
   if (smoothed.length) motions.push(smoothed, t);
   else motions.clear();
@@ -177,6 +208,145 @@ export function onFrame(hands, t) {
   update.motion ??= lastMotion && t - lastMotion.t < 1000 ? lastMotion : null;
 
   listeners.forEach((fn) => fn(update));
+}
+
+/** Route semantic hand gestures to scene/camera controls, and commit object edits once for undo. */
+function processSemanticControl(hands, classified, key, settings, update) {
+  if (!settings.enabled || suppressed) {
+    finishSemanticControl();
+    return false;
+  }
+  if (!hands.length) {
+    update.control = semanticControl?.action ?? null;
+    return !!semanticControl;
+  }
+  if (semanticControl?.action === 'scale') {
+    if (hands.length < 2) {
+      semanticControl.paused = true;
+      update.control = 'scale paused';
+      return true;
+    }
+    if (key === 'open') {
+      finishSemanticControl();
+      update.control = 'released';
+      return true;
+    }
+    if (key !== 'two-pinch') {
+      semanticControl.paused = true;
+      update.control = 'scale paused';
+      return true;
+    }
+    if (semanticControl.paused) {
+      semanticControl.before = cloneTransform(semanticControl.last);
+      semanticControl.spread = handSpread(hands);
+      semanticControl.paused = false;
+    }
+  }
+  if (classified.conflict && !classified.orbitSwipe) {
+    finishSemanticControl();
+    update.control = 'conflicting hands';
+    return true;
+  }
+  const selectedId = selection.get();
+  if (key === 'open' && ['move', 'scale'].includes(semanticControl?.action)) {
+    finishSemanticControl();
+    update.control = 'released';
+    return true;
+  }
+
+  let action = null;
+  if (key === 'pinch' && selectedId) action = 'move';
+  else if (key === 'two-pinch') action = selectedId ? 'scale' : 'zoom';
+  else if (key === 'orbit-swipe' && classified.orbitSwipe) action = 'orbit';
+
+  if (!action) {
+    const wasActive = !!semanticControl;
+    if (wasActive) finishSemanticControl();
+    return wasActive;
+  }
+  if (semanticControl?.action !== action || semanticControl?.id !== selectedId) {
+    finishSemanticControl();
+    beginSemanticControl(action, selectedId, getControlHands(action, classified, hands));
+  }
+  if (!semanticControl) return true;
+  update.control = action;
+  update.follow = action;
+  update.fired = action;
+  updateSceneFromGesture(getControlHands(action, classified, hands), settings);
+  return true;
+}
+
+/** Use the open palm alone for fist/open orbit, even if the other hand is also visible. */
+function getControlHands(action, classified, hands) {
+  if (action !== 'orbit' || !classified.open) return hands;
+  return hands.filter((hand) => hand.label === classified.open.label);
+}
+
+/** Snapshot an object or camera gesture's clutch origin without applying any movement. */
+function beginSemanticControl(action, id, hands) {
+  if (action === 'move' && id && objects.has(id)) {
+    const data = objects.toData(id);
+    semanticControl = {
+      action,
+      id,
+      before: cloneTransform(data),
+      last: cloneTransform(data),
+      origin: wristCenter(hands),
+    };
+  } else if (action === 'scale' && id && objects.has(id)) {
+    const data = objects.toData(id);
+    semanticControl = {
+      action,
+      id,
+      before: cloneTransform(data),
+      last: cloneTransform(data),
+      spread: handSpread(hands),
+      paused: false,
+    };
+  } else if (action === 'zoom') {
+    semanticControl = { action, spread: handSpread(hands) };
+  } else if (action === 'orbit') {
+    semanticControl = { action, x: palmCenter(hands[0]).x };
+  }
+}
+
+/** Apply one frame of relative movement, scaling, zoom, or camera orbit. */
+function updateSceneFromGesture(hands, settings) {
+  const state = semanticControl;
+  if (!state || !hands.length) return;
+  if (state.action === 'move' && state.id && objects.has(state.id)) {
+    const center = wristCenter(hands);
+    const after = movedTransform(state.before, state.origin, center, settings.movePerScreen);
+    objects.apply(state.id, after);
+    state.last = after;
+  } else if (state.action === 'scale' && state.id && objects.has(state.id)) {
+    const spread = handSpread(hands);
+    const ratio = state.spread > 0 ? spread / state.spread : 1;
+    const after = scaledTransform(state.before, ratio, SCALE_MIN, SCALE_MAX);
+    objects.apply(state.id, after);
+    state.last = after;
+  } else if (state.action === 'zoom') {
+    const spread = handSpread(hands);
+    if (state.spread > 0) {
+      const factor = spread / state.spread;
+      if (Math.abs(factor - 1) > 0.002) dispatch({ type: 'zoom', factor }, 'gesture');
+    }
+    state.spread = spread;
+  } else if (state.action === 'orbit') {
+    const x = palmCenter(hands[0]).x;
+    const degrees = orbitSwipeDegrees(state.x, x, settings.orbitPerScreen);
+    state.x = x;
+    if (Math.abs(degrees) > 0.05) dispatch({ type: 'orbit', degrees }, 'gesture');
+  }
+}
+
+/** Commit an object gesture as one undoable transform command, or end camera navigation. */
+function finishSemanticControl() {
+  const state = semanticControl;
+  semanticControl = null;
+  if (state?.id && state.before && state.last && objects.has(state.id) && !sameTransform(state.before, state.last)) {
+    dispatch({ type: 'transform', id: state.id, before: state.before, after: state.last }, 'gesture');
+  }
 }
 
 /** Still hands: nearest recorded pose; held for holdMs -> add that shape. */
@@ -240,7 +410,7 @@ function followHands(hands, t, settings, update) {
   if (follow.action === 'orbit') {
     // turn by how far the hand moved since the last frame (x is 0-1 across the view)
     const x = wristCenter(hands).x;
-    const degrees = -(x - follow.x) * ORBIT_PER_SCREEN;
+    const degrees = -(x - follow.x) * settings.orbitPerScreen;
     follow.x = x;
     if (Math.abs(degrees) > 0.05) dispatch({ type: 'orbit', degrees }, 'gesture');
   } else {

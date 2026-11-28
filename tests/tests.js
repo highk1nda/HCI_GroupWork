@@ -1,7 +1,7 @@
 // Tiny in-browser test runner (stands in for Vitest until the project has a Node toolchain).
 import { History } from '../src/commands/history.js';
 import { parse } from '../src/input/parser.js';
-import { poseFeatures, poseDistance, handSpeed, handSpread, OneEuroFilter, HandLandmarkSmoother, classifyHandPose, classifyHands, mapHandednessLabel } from '../src/input/gestures/features.js';
+import { poseFeatures, poseDistance, handSpeed, handSpread, OneEuroFilter, HandLandmarkSmoother, classifyHandPose, classifyHands, mapHandednessLabel, movedTransform, scaledTransform, orbitSwipeDegrees, palmCenter } from '../src/input/gestures/features.js';
 import { parseGestures, emptyData } from '../src/input/gestures/store.js';
 import { checkPose } from '../src/input/gestures/recorder.js';
 import { distancesPerShape, pickBest, nearestOtherShape, HoldTrigger, FrameDebouncer } from '../src/input/gestures/poseMatcher.js';
@@ -281,17 +281,15 @@ function semanticHand(kind) {
   const fingers = [[8, 5], [12, 9], [16, 13], [20, 17]];
   const pips = { 8: 6, 12: 10, 16: 14, 20: 18 };
   for (const [tip, mcp] of fingers) {
-    points[pips[tip]] = kind === 'open'
+    const extended = kind === 'open' || (kind === 'pinch' && tip === 8) || (kind === 'pointing' && tip === 8);
+    points[pips[tip]] = extended
       ? { x: points[mcp].x, y: 1.2 }
-      : kind === 'pointing' && tip === 8
-        ? { x: points[mcp].x, y: 1.2 }
         : { x: points[mcp].x, y: 1.05 };
-    points[tip] = kind === 'open'
+    points[tip] = extended
       ? { x: points[mcp].x, y: 2 }
-      : kind === 'pointing' && tip === 8
-        ? { x: 0, y: 2 }
         : { x: points[mcp].x, y: 1.25 };
   }
+  if (kind === 'pinch') points[5] = { x: 0.7, y: 1.1 };
   points[4] = kind === 'pinch' ? { x: 0.1, y: 1.1 } : { x: 0.5, y: 1 };
   points[8] = kind === 'pinch' ? { x: 0.05, y: 1.1 } : points[8];
   return { label: 'Right', points };
@@ -317,6 +315,27 @@ test('semantic poses: two-hand pinch requires both hands', () => {
   assert(!classifyHands([left, semanticHand('open')], settings).twoHandPinch);
 });
 
+test('semantic poses: two-hand pinch accepts slightly wider finger spacing', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, twoHandPinchExit: 0.45, pinchIndexMin: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('pinch'), label: 'Left' };
+  const right = { ...semanticHand('pinch'), label: 'Right' };
+  left.points[4] = { x: 0.1, y: 1.35 };
+  right.points[4] = { x: 0.1, y: 1.35 };
+  assert(classifyHands([left, right], settings).twoHandPinch);
+});
+
+test('semantic poses: rotating a fist in the image keeps fist classification', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const hand = semanticHand('fist');
+  const rotated = {
+    ...hand,
+    points: hand.points.map((point) => ({ x: -point.y, y: point.x, z: point.z })),
+  };
+  assert(classifyHandPose(hand, settings).fist);
+  assert(classifyHandPose(rotated, settings).fist);
+  assert(!classifyHandPose(rotated, settings).pinch);
+});
+
 test('semantic poses: different one-hand signals are marked mixed', () => {
   const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
   const left = { ...semanticHand('pointing'), label: 'Left' };
@@ -324,6 +343,15 @@ test('semantic poses: different one-hand signals are marked mixed', () => {
   const result = classifyHands([left, right], settings);
   assert(result.mixed, 'conflicting patterns should not become one gesture');
   assert(result.conflict?.type === 'mixed');
+});
+
+test('semantic poses: fist plus open is the dedicated orbit-swipe combo', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('fist'), label: 'Left' };
+  const right = { ...semanticHand('open'), label: 'Right' };
+  const result = classifyHands([left, right], settings);
+  assert(result.orbitSwipe);
+  assert(result.mixed);
 });
 
 test('semantic poses: open is never classified as fist', () => {
@@ -356,6 +384,31 @@ test('handedness mapping: camera label swap is explicit and reversible', () => {
   eq(mapHandednessLabel('Right', true), 'Left');
   eq(mapHandednessLabel('Left', false), 'Left');
   eq(mapHandednessLabel('Right', false), 'Right');
+});
+
+test('gesture transform helpers: pinch movement is relative and scale is bounded', () => {
+  const before = { position: [1, 2, 3], rotation: [0, 0, 0], scale: [1, 1, 1] };
+  const moved = movedTransform(before, { x: 0.4, y: 0.5 }, { x: 0.5, y: 0.3 }, 5);
+  eq(moved.position, [1.5, 2, 2]);
+  eq(before.position, [1, 2, 3]);
+  eq(scaledTransform(before, 2).scale, [2, 2, 2]);
+  eq(scaledTransform(before, 100).scale, [5, 5, 5]);
+});
+
+test('open-palm swipe direction: right-to-left orbits to the right', () => {
+  assert(orbitSwipeDegrees(0.7, 0.3, 240) > 0);
+  assert(orbitSwipeDegrees(0.3, 0.7, 240) < 0);
+});
+
+test('palmCenter tracks the open hand independently of wrist position', () => {
+  const points = Array.from({ length: 21 }, () => ({ x: 0, y: 0 }));
+  points[0] = { x: 0.2, y: 0.5 };
+  points[5] = { x: 0.4, y: 0.4 };
+  points[9] = { x: 0.5, y: 0.4 };
+  points[13] = { x: 0.6, y: 0.4 };
+  points[17] = { x: 0.7, y: 0.4 };
+  const center = palmCenter({ points });
+  assert(near(center.x, 0.48) && near(center.y, 0.42));
 });
 
 test('store: export/import round-trips the same data', () => {

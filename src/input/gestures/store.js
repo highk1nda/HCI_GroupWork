@@ -29,12 +29,15 @@ export const DEFAULT_SETTINGS = {
   poseExitFrames: 3, // consecutive misses needed before pose state changes
   pinchEnter: 0.20, // enter pinch below this thumb-index distance / palm size
   pinchExit: 0.30, // exit pinch above this hysteresis threshold
+  twoHandPinchExit: 0.45, // wider tolerance for recognizing a bilateral pinch
   fingerExtended: 0.75, // tip-to-MCP ratio for an extended finger
   fingerCurled: 0.55, // tip-to-MCP ratio for a curled finger
   fingerStraightAngle: 145, // PIP angle for an extended finger
   fingerCurlAngle: 105, // PIP angle for a curled finger
   semanticFrames: 2, // consecutive semantic-pose frames before activation
   swapHandedness: true, // camera input is commonly unmirrored; map MediaPipe selfie labels back
+  movePerScreen: 40, // object movement in world units for a full screen sweep
+  orbitPerScreen: 720, // camera degrees for a full screen sweep
 };
 
 let data = emptyData();
@@ -207,12 +210,19 @@ export function parseGestures(text) {
     poseExitFrames: num(s.poseExitFrames, 1, 10, DEFAULT_SETTINGS.poseExitFrames),
     pinchEnter: num(s.pinchEnter, 0.05, 1, DEFAULT_SETTINGS.pinchEnter),
     pinchExit: num(s.pinchExit, 0.05, 1.5, DEFAULT_SETTINGS.pinchExit),
+    twoHandPinchExit: num(s.twoHandPinchExit, 0.05, 1.5, DEFAULT_SETTINGS.twoHandPinchExit),
     fingerExtended: num(s.fingerExtended, 0.2, 2, DEFAULT_SETTINGS.fingerExtended),
     fingerCurled: num(s.fingerCurled, 0.2, 2, DEFAULT_SETTINGS.fingerCurled),
     fingerStraightAngle: num(s.fingerStraightAngle, 90, 180, DEFAULT_SETTINGS.fingerStraightAngle),
     fingerCurlAngle: num(s.fingerCurlAngle, 20, 170, DEFAULT_SETTINGS.fingerCurlAngle),
     semanticFrames: num(s.semanticFrames, 1, 10, DEFAULT_SETTINGS.semanticFrames),
     swapHandedness: typeof s.swapHandedness === 'boolean' ? s.swapHandedness : DEFAULT_SETTINGS.swapHandedness,
+    movePerScreen: [5, 12, 18, 28].includes(s.movePerScreen)
+      ? DEFAULT_SETTINGS.movePerScreen
+      : num(s.movePerScreen, 0.1, 60, DEFAULT_SETTINGS.movePerScreen),
+    orbitPerScreen: s.orbitPerScreen === 240
+      ? DEFAULT_SETTINGS.orbitPerScreen
+      : num(s.orbitPerScreen, 30, 1440, DEFAULT_SETTINGS.orbitPerScreen),
   };
 
   const isNums = (a, len) => Array.isArray(a) && (len == null || a.length === len) && a.every(Number.isFinite);

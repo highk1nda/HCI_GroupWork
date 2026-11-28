@@ -245,6 +245,11 @@ function renderMain() {
         <input type="range" data-set="pinchEnter" min="0.05" max="0.7" step="0.01" value="${s.pinchEnter}" /></label>
       <label class="hs-slider">Pinch exit distance <output data-out="pinchExit">${s.pinchExit.toFixed(2)}</output>
         <input type="range" data-set="pinchExit" min="0.05" max="1" step="0.01" value="${s.pinchExit}" /></label>
+      <label class="hs-slider">Two-hand pinch tolerance <output data-out="twoHandPinchExit">${s.twoHandPinchExit.toFixed(2)}</output>
+        <input type="range" data-set="twoHandPinchExit" min="0.1" max="1" step="0.01" value="${s.twoHandPinchExit}" /></label>
+      <label class="hs-slider">Pinch index extension <output data-out="pinchIndexMin">${s.pinchIndexMin.toFixed(2)}</output>
+        <input type="range" data-set="pinchIndexMin" min="0.05" max="0.8" step="0.01" value="${s.pinchIndexMin}" />
+        <small>Lower values accept a more bent index finger during two-hand pinching.</small></label>
       <label class="hs-slider">Finger extended ratio <output data-out="fingerExtended">${s.fingerExtended.toFixed(2)}</output>
         <input type="range" data-set="fingerExtended" min="0.2" max="2" step="0.05" value="${s.fingerExtended}" /></label>
       <label class="hs-slider">Finger curled ratio <output data-out="fingerCurled">${s.fingerCurled.toFixed(2)}</output>
@@ -255,6 +260,11 @@ function renderMain() {
         <input type="range" data-set="fingerCurlAngle" min="20" max="170" step="5" value="${s.fingerCurlAngle}" /></label>
       <label class="hs-slider">Semantic debounce <output data-out="semanticFrames">${s.semanticFrames}</output>
         <input type="range" data-set="semanticFrames" min="1" max="10" step="1" value="${s.semanticFrames}" /></label>
+      <label class="hs-slider">Pinch movement sensitivity <output data-out="movePerScreen">${s.movePerScreen.toFixed(1)}</output>
+        <input type="range" data-set="movePerScreen" min="0.5" max="60" step="0.5" value="${s.movePerScreen}" />
+        <small>World units for a full screen sweep; higher values move the object farther.</small></label>
+      <label class="hs-slider">Fist + open-palm swipe orbit sensitivity <output data-out="orbitPerScreen">${s.orbitPerScreen.toFixed(0)}°</output>
+        <input type="range" data-set="orbitPerScreen" min="60" max="1440" step="10" value="${s.orbitPerScreen}" /></label>
     </section>
     <footer class="hs-foot">
       <button type="button" data-foot="export">Export JSON</button>
@@ -333,9 +343,16 @@ function renderMain() {
         key === 'poseExitThreshold' ||
         key === 'pinchEnter' ||
         key === 'pinchExit' ||
+        key === 'twoHandPinchExit' ||
         key === 'fingerExtended' ||
         key === 'fingerCurled'
           ? value.toFixed(2)
+          : key === 'pinchIndexMin'
+            ? value.toFixed(2)
+          : key === 'movePerScreen'
+            ? value.toFixed(1)
+            : key === 'orbitPerScreen'
+              ? `${value.toFixed(0)}°`
           : ['fingerStraightAngle', 'fingerCurlAngle'].includes(key)
             ? `${value.toFixed(0)}°`
           : ['holdMs', 'cooldownMs'].includes(key)
@@ -369,7 +386,7 @@ function showTestResult(u) {
   const line = ui.panel.querySelector('.hs-test-live');
   if (line) {
     line.textContent = u.hands.length
-      ? `${u.hands.length} hand${u.hands.length > 1 ? 's' : ''} · confidence ${(u.confidence * 100).toFixed(0)}% · ${u.semantic?.hands.map((h) => `${h.sourceLabel ?? '?'}→${h.label}: ${h.pattern}`).join(' · ') || u.semantic?.key || 'neutral'} · ${u.follow ? 'following' : u.still ? 'still: checking poses' : 'moving: checking motions'} · speed ${u.speed.toFixed(1)} palm/s`
+      ? `${u.hands.length} hand${u.hands.length > 1 ? 's' : ''} · confidence ${(u.confidence * 100).toFixed(0)}% · ${u.semantic?.hands.map((h) => `${h.sourceLabel ?? '?'}→${h.label}: ${h.pattern} (fist ${h.fistScore.toFixed(2)}, open ${h.openScore.toFixed(2)}, pinch ${h.pinchDistance.toFixed(2)})`).join(' · ') || u.semantic?.key || 'neutral'} · ${u.control || (u.follow ? 'following' : u.still ? 'still: checking poses' : 'moving: checking motions')} · speed ${u.speed.toFixed(1)} palm/s`
       : `No hands in view · confidence ${(u.confidence * 100).toFixed(0)}% · lost ${u.lostFrames ?? 0}`;
   }
   const pose = u.pose;
