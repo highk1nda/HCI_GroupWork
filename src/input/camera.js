@@ -13,6 +13,11 @@ const WASM_PATH = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/
 
 /** @type {MediaStream | null} */
 let stream = null;
+
+// NEW: VDO.Ninja connection and current camera source
+let vdoClient = null;
+let sourceChoice = null;
+
 let active = false;
 let session = 0; // bumped on every start/stop, so stale async work can tell it's outdated
 let frameId = 0;
@@ -69,6 +74,7 @@ export function start() {
       active,
       listCameras,
       currentDeviceId,
+      currentSource: () => sourceChoice,// tells the camera picker which source is running, lets the camera selection window identify whether a normal webcam or VDO.Ninja is active
       onChoose: async (choice) => {
         pending = useSource(choice);
         const ok = await pending;
@@ -110,8 +116,154 @@ export async function getVideoSource(choice) {
     if (choice.deviceId) video.deviceId = choice.exact ? { exact: choice.deviceId } : { ideal: choice.deviceId };
     return navigator.mediaDevices.getUserMedia({ audio: false, video });
   }
+   // When the user chooses VDO.Ninja, the application calls receiveVdoNinja() instead of requesting a physical webcam.
+  if (choice.kind === 'vdoNinja') {
+    return receiveVdoNinja(choice.url);
+  }
+
   throw new Error(`Video source "${choice.kind}" isn't available yet`);
 }
+
+/**
+ * Connects to a VDO.Ninja camera using the provided link.
+ * Uses the VDO.Ninja SDK to receive a live video stream via WebRTC.
+ * Returns the video as a MediaStream for preview and hand tracking.
+ */
+
+async function receiveVdoNinja(link) {
+  const url = new URL(link);
+
+  // Check that the URL comes from VDO.Ninja
+  if (
+    url.protocol !== 'https:' ||
+    !['vdo.ninja', 'www.vdo.ninja'].includes(url.hostname)
+  ) {
+    throw new Error('Paste a https://vdo.ninja/?view=… link');
+  }
+
+  // Extract the stream information
+  const params = new URLSearchParams(url.search);
+
+  for (const [key, val] of new URLSearchParams(url.hash.slice(1))) {
+    params.set(key, val);
+  }
+
+  const streamId =
+    params.get('view') ||
+    params.get('pull') ||
+    params.get('streamid');
+
+  if (!streamId || streamId.includes(',')) {
+    throw new Error(
+      'Use a single VDO.Ninja view link (?view=STREAM_ID)'
+    );
+  }
+
+  const room = params.get('room');
+  const password = params.get('password');
+
+  // Get SDK loaded in index.html
+  const sdkClass = window.VDONinjaSDK;
+
+  if (!sdkClass) {
+    throw new Error(
+      'VDO.Ninja SDK could not load. Check your internet connection.'
+    );
+  }
+
+  // Configure VDO.Ninja
+  const settings = { salt: 'vdo.ninja' };
+
+  if (password !== null) {
+    settings.password =
+      password === 'false' ? false : password;
+  }
+
+  if (params.get('wss2')) {
+    const host = params.get('wss2');
+
+    if (!/^(?:wss|apibackup)\.vdo\.ninja$/.test(host)) {
+      throw new Error('Unsupported VDO.Ninja signaling host');
+    }
+
+    settings.host = `wss://${host}`;
+  }
+
+  // Create the client
+  const client = new sdkClass(settings);
+  vdoClient = client;
+
+  let receivedTrack = null;
+  let resolveTrack;
+
+  // Listen for incoming video
+  const onTrack = (event) => {
+    if (
+      event.detail?.track?.kind === 'video' &&
+      event.detail?.streamID === streamId
+    ) {
+      receivedTrack = event.detail.track;
+      resolveTrack?.(receivedTrack);
+    }
+  };
+
+  client.addEventListener('track', onTrack);
+
+  try {
+    // Connect to VDO.Ninja
+    await client.connect();
+
+    if (room) {
+      await client.joinRoom({ room });
+    }
+
+    // Request the camera video
+    await client.view(streamId, {
+      audio: false,
+      video: true,
+      downloads: false
+    });
+
+    if (receivedTrack) {
+      return new MediaStream([receivedTrack]);
+    }
+
+    // Wait until video arrives
+    const track = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(
+          new Error(
+            'No video arrived in 25 seconds. Check the sender and link.'
+          )
+        );
+      }, 25000);
+
+      resolveTrack = (track) => {
+        clearTimeout(timer);
+        resolve(track);
+      };
+
+      if (receivedTrack) {
+        resolveTrack(receivedTrack);
+      }
+    });
+
+    // Return video to the existing camera system
+    return new MediaStream([track]);
+
+  } catch (err) {
+    if (vdoClient === client) {
+      vdoClient = null;
+    }
+
+    void client.disconnect();
+    throw err;
+
+  } finally {
+    client.removeEventListener('track', onTrack);
+  }
+}
+
 
 /** Every camera the browser can see (labels only show after permission). */
 export async function listCameras() {
@@ -150,7 +302,14 @@ async function useSource(choice) {
 
   stream = next;
   const track = stream.getVideoTracks()[0];
-  saveChoice({ kind: 'device', deviceId: track.getSettings().deviceId });
+
+  // remember selected source
+  sourceChoice = choice.kind === 'vdoNinja'
+    ? { kind: 'vdoNinja', url: choice.url }
+    : { kind: 'device', deviceId: track.getSettings().deviceId };
+
+  saveChoice(sourceChoice);
+
   track.addEventListener('ended', () => {
     if (token !== session) return;
     toast('Camera disconnected');
@@ -175,8 +334,17 @@ async function useSource(choice) {
 
 /** Stop every track of the current stream (turns the camera light off). */
 function stopStream() {
+  // Stop current video tracks
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
+  sourceChoice = null;
+
+  // disconnect VDO.Ninja
+  if (vdoClient) {
+    const client = vdoClient;
+    vdoClient = null;
+    void client.disconnect();
+  }
 }
 
 /** A short, human reason for a getUserMedia error. */

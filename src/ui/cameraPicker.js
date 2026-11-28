@@ -25,7 +25,7 @@ export function openSourcePicker(opts) {
       <em class="last-used" hidden>Last used</em>
     </button>
 
-    // Creates a field where you paste the VDO.Ninja link and a button to connect.
+    <!-- Creates a field where you paste the VDO.Ninja link and a button to connect. -->
     <div class="source-option vdo-option" id="src-vdo">
       <strong>VDO.Ninja link</strong>
       <span>Use the VIEW link for a live phone or remote camera.</span>
@@ -58,6 +58,7 @@ export function openSourcePicker(opts) {
   //gives JavaScript access to the new input field and button
   const vdoLink = q('#vdo-link');
   const vdoConnect = q('#src-vdo-connect');
+  
   const row = q('#cam-select-row');
   const select = /** @type {HTMLSelectElement} */ (q('#cam-select'));
   const status = q('#cam-dialog-status');

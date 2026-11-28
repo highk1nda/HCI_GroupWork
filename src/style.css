@@ -525,6 +525,44 @@ button.source-option:hover:not(:disabled) {
   pointer-events: none;
 }
 
+/* Styles the VDO.Ninja URL input field */
+.vdo-option input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 6px 0;
+  padding: 7px 9px;
+  border: 1.5px solid var(--border-soft);
+  border-radius: 7px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+/* Makes Connect camera look like the Cancel button */
+.vdo-option button {
+  border: 1.5px solid var(--border-soft);
+  background: var(--card);
+  border-radius: 8px;
+  padding: 5px 14px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* Changes the button appearance when hovering over it */
+.vdo-option button:hover:not(:disabled) {
+  background: #f3f2ee;
+  border-color: var(--border);
+}
+
+/* Shows when the button is disabled */
+.vdo-option button:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
 .source-option:focus-visible,
 .cam-select-row select:focus-visible,
 .dialog-actions button:focus-visible {
