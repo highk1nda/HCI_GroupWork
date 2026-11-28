@@ -218,6 +218,27 @@ function renderMain() {
         <small>Higher = faster landmark response while moving.</small></label>
       <label class="hs-slider">Speed estimation <output data-out="dCutoff">${s.dCutoff.toFixed(2)}</output>
         <input type="range" data-set="dCutoff" min="0.1" max="5" step="0.1" value="${s.dCutoff}" /></label>
+      <label class="hs-slider">Hand confidence enter <output data-out="confidenceEnter">${s.confidenceEnter.toFixed(2)}</output>
+        <input type="range" data-set="confidenceEnter" min="0.1" max="1" step="0.05" value="${s.confidenceEnter}" /></label>
+      <label class="hs-slider">Hand confidence exit <output data-out="confidenceExit">${s.confidenceExit.toFixed(2)}</output>
+        <input type="range" data-set="confidenceExit" min="0.1" max="1" step="0.05" value="${s.confidenceExit}" /></label>
+      <label class="hs-slider">Confidence frames <output data-out="confidenceFrames">${s.confidenceFrames}</output>
+        <input type="range" data-set="confidenceFrames" min="1" max="10" step="1" value="${s.confidenceFrames}" /></label>
+      <label class="hs-slider">Hand-lost grace <output data-out="dropoutFrames">${s.dropoutFrames}</output>
+        <input type="range" data-set="dropoutFrames" min="0" max="10" step="1" value="${s.dropoutFrames}" />
+        <small>Frames tolerated before a detected hand is treated as lost.</small></label>
+      <label class="hs-slider">Still-state frames <output data-out="stillEnterFrames">${s.stillEnterFrames}</output>
+        <input type="range" data-set="stillEnterFrames" min="1" max="10" step="1" value="${s.stillEnterFrames}" /></label>
+      <label class="hs-slider">Moving-state frames <output data-out="movingEnterFrames">${s.movingEnterFrames}</output>
+        <input type="range" data-set="movingEnterFrames" min="1" max="10" step="1" value="${s.movingEnterFrames}" /></label>
+      <label class="hs-slider">Pose enter distance <output data-out="poseEnterThreshold">${s.poseEnterThreshold.toFixed(2)}</output>
+        <input type="range" data-set="poseEnterThreshold" min="0.05" max="1" step="0.01" value="${s.poseEnterThreshold}" /></label>
+      <label class="hs-slider">Pose exit distance <output data-out="poseExitThreshold">${s.poseExitThreshold.toFixed(2)}</output>
+        <input type="range" data-set="poseExitThreshold" min="0.05" max="1.5" step="0.01" value="${s.poseExitThreshold}" /></label>
+      <label class="hs-slider">Pose enter frames <output data-out="poseEnterFrames">${s.poseEnterFrames}</output>
+        <input type="range" data-set="poseEnterFrames" min="1" max="10" step="1" value="${s.poseEnterFrames}" /></label>
+      <label class="hs-slider">Pose exit frames <output data-out="poseExitFrames">${s.poseExitFrames}</output>
+        <input type="range" data-set="poseExitFrames" min="1" max="10" step="1" value="${s.poseExitFrames}" /></label>
     </section>
     <footer class="hs-foot">
       <button type="button" data-foot="export">Export JSON</button>
@@ -286,9 +307,18 @@ function renderMain() {
       if (input.type === 'checkbox') return store.updateSettings({ [key]: input.checked });
       const value = Number(input.value);
       out.textContent =
-        key === 'threshold' || key === 'minCutoff' || key === 'beta' || key === 'dCutoff'
+        key === 'threshold' ||
+        key === 'minCutoff' ||
+        key === 'beta' ||
+        key === 'dCutoff' ||
+        key === 'confidenceEnter' ||
+        key === 'confidenceExit' ||
+        key === 'poseEnterThreshold' ||
+        key === 'poseExitThreshold'
           ? value.toFixed(2)
-          : `${(value / 1000).toFixed(1)} s`;
+          : ['holdMs', 'cooldownMs'].includes(key)
+            ? `${(value / 1000).toFixed(1)} s`
+            : String(value);
     });
     // sliders save when released, so the panel doesn't re-render mid-drag
     input.addEventListener('change', () => {
@@ -317,8 +347,8 @@ function showTestResult(u) {
   const line = ui.panel.querySelector('.hs-test-live');
   if (line) {
     line.textContent = u.hands.length
-      ? `${u.hands.length} hand${u.hands.length > 1 ? 's' : ''} · ${u.follow ? 'following' : u.still ? 'still: checking poses' : 'moving: checking motions'} · speed ${u.speed.toFixed(1)} palm/s`
-      : 'No hands in view';
+      ? `${u.hands.length} hand${u.hands.length > 1 ? 's' : ''} · confidence ${(u.confidence * 100).toFixed(0)}% · ${u.follow ? 'following' : u.still ? 'still: checking poses' : 'moving: checking motions'} · speed ${u.speed.toFixed(1)} palm/s`
+      : `No hands in view · confidence ${(u.confidence * 100).toFixed(0)}% · lost ${u.lostFrames ?? 0}`;
   }
   const pose = u.pose;
   for (const row of ui.panel.querySelectorAll('#hs-shapes .hs-row')) {

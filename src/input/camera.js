@@ -301,6 +301,7 @@ function toUserHands(result) {
   const sides = result.handedness ?? result.handednesses ?? [];
   return result.landmarks.map((points, i) => ({
     label: sides[i]?.[0]?.categoryName === 'Left' ? 'Right' : 'Left', // swap the label back
+    confidence: Number.isFinite(sides[i]?.[0]?.score) ? sides[i][0].score : 1,
     points: points.map((p) => ({ x: 1 - p.x, y: p.y, z: p.z })), // mirror x, like a selfie
   }));
 }

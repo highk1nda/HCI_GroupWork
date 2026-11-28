@@ -3,7 +3,7 @@ import { dispatch } from '../../intents/dispatcher.js';
 import * as recorder from './recorder.js';
 import * as store from './store.js';
 import { poseFeatures, handSpeed, handSpread, wristCenter, HandLandmarkSmoother } from './features.js';
-import { distancesPerShape, pickBest, HoldTrigger } from './poseMatcher.js';
+import { distancesPerShape, pickBest, HoldTrigger, FrameDebouncer } from './poseMatcher.js';
 import { MotionWatcher } from './motionMatcher.js';
 
 // Every camera frame comes here. While recording, frames go to the recorder.
@@ -20,13 +20,17 @@ const ORBIT_STEP = 30; // discrete orbit, degrees
 const ORBIT_PER_SCREEN = 240; // continuous orbit: degrees for a hand sweep across the whole view
 const FOLLOW_STILL_MS = 700; // continuous control ends after the hands rest this long
 const MOTION_EVERY = 3; // run DTW every 3rd moving frame
-const DROPOUT_MS = 300; // hands missing for less than this = a tracking glitch, not "hands gone"
 
 let prev = null; // last frame { hands, t }
 let speed = 0; // smoothed hand speed
 let still = true;
 let stillSince = 0;
-let missingSince = null; // when the hands disappeared (null = they're visible)
+let tracking = false; // confidence/debounce state: false until a hand is reliably visible
+let confidenceEnterFrames = 0;
+let confidenceExitFrames = 0;
+let lostFrames = 0;
+let stillFrames = 0;
+let movingFrames = 0;
 let suppressed = false; // Hand settings open: show matches, never create anything
 let frameNo = 0;
 let lastMotion = null; // latest motion match (kept for the test bars)
@@ -35,6 +39,7 @@ const poseTrigger = new HoldTrigger();
 const motionTrigger = new HoldTrigger();
 const motions = new MotionWatcher();
 const landmarkSmoother = new HandLandmarkSmoother(store.settings());
+const poseDebouncer = new FrameDebouncer();
 const listeners = [];
 
 /** Pause / resume firing (the Hand settings dialog pauses it while open). */
@@ -42,6 +47,7 @@ export function setSuppressed(value) {
   suppressed = value;
   poseTrigger.reset();
   motionTrigger.reset();
+  poseDebouncer.reset();
   follow = null;
 }
 
@@ -55,30 +61,71 @@ export function onRecognizerUpdate(fn) {
 export function onFrame(hands, t) {
   const settings = store.settings();
   landmarkSmoother.updateSettings(settings);
-  const smoothed = hands.length ? landmarkSmoother.filter(hands, t) : (landmarkSmoother.reset(), []);
+  poseDebouncer.enterFrames = settings.poseEnterFrames;
+  poseDebouncer.exitFrames = settings.poseExitFrames;
+
+  // Use handedness confidence to reject unstable detections. The lower exit
+  // threshold keeps a hand tracked through brief confidence dips.
+  const confident = hands.filter((h) => (h.confidence ?? 1) >= settings.confidenceExit);
+  const confidence = confident.length
+    ? confident.reduce((sum, h) => sum + (h.confidence ?? 1), 0) / confident.length
+    : 0;
+  if (!confident.length) {
+    confidenceEnterFrames = 0;
+  } else if (confidence >= settings.confidenceEnter) {
+    confidenceEnterFrames++;
+    confidenceExitFrames = 0;
+  } else {
+    confidenceEnterFrames = 0;
+    confidenceExitFrames++;
+  }
+  if (!tracking && confidenceEnterFrames >= settings.confidenceFrames) tracking = true;
+  if (tracking && confidenceExitFrames >= settings.confidenceFrames) tracking = false;
+
+  if (!confident.length) lostFrames++;
+  else lostFrames = 0;
+  if (lostFrames > settings.dropoutFrames) {
+    tracking = false;
+    landmarkSmoother.reset();
+    prev = null;
+  }
+  const smoothed =
+    tracking && confident.length ? landmarkSmoother.filter(confident, t) : (landmarkSmoother.reset(), []);
+  if (!tracking) {
+    poseDebouncer.reset();
+    poseTrigger.reset();
+    motionTrigger.reset();
+    motions.clear();
+    listeners.forEach((fn) =>
+      fn({ hands: [], confidence, lostFrames, speed: 0, still: true, live: false, pose: null, motion: null, follow: null, fired: null }),
+    );
+    return;
+  }
   if (recorder.isRecording()) return recorder.feed(smoothed, t);
   if (!FEATURES.gestures) return;
-
-  // MediaPipe sometimes loses the hands for a frame or two: skip short gaps
-  if (!smoothed.length) {
-    missingSince ??= t;
-    if (t - missingSince < DROPOUT_MS) return;
-  } else {
-    missingSince = null;
-  }
 
   // still or moving? (smoothed, with a gap between the two limits so it doesn't flicker)
   const sameCount = prev?.hands.length === smoothed.length;
   const raw = prev && sameCount ? handSpeed(prev.hands, smoothed, Math.max(10, t - prev.t)) : 0;
   speed = smoothed.length && sameCount ? speed * 0.6 + raw * 0.4 : 0; // mostly old value + a bit of new = smooth
   const wasStill = still;
-  if (speed < STILL_BELOW) still = true;
-  else if (speed > MOVING_ABOVE) still = false;
+  if (speed < STILL_BELOW) {
+    stillFrames++;
+    movingFrames = 0;
+    if (stillFrames >= settings.stillEnterFrames) still = true;
+  } else if (speed > MOVING_ABOVE) {
+    movingFrames++;
+    stillFrames = 0;
+    if (movingFrames >= settings.movingEnterFrames) still = false;
+  } else {
+    stillFrames = 0;
+    movingFrames = 0;
+  }
   if (still && !wasStill) stillSince = t;
   prev = { hands: smoothed, t };
 
   const live = settings.enabled && !suppressed && store.hasAnyGesture();
-  const update = { hands: smoothed, speed, still, live, pose: null, motion: null, follow: null, fired: null };
+  const update = { hands: smoothed, confidence, lostFrames, speed, still, live, pose: null, motion: null, follow: null, fired: null };
 
   if (smoothed.length) motions.push(smoothed, t);
   else motions.clear();
@@ -104,8 +151,19 @@ export function onFrame(hands, t) {
 /** Still hands: nearest recorded pose; held for holdMs -> add that shape. */
 function matchPose(hands, t, settings, live, update) {
   const distances = distancesPerShape(poseFeatures(hands), hands.length, store.allPoses());
-  const best = pickBest(distances, settings.threshold);
-  const hold = poseTrigger.update(best.key, t, settings);
+  const enter = pickBest(distances, settings.poseEnterThreshold);
+  let candidate = enter.key;
+  if (poseDebouncer.current) {
+    const exit = pickBest(distances, settings.poseExitThreshold);
+    if (enter.key && enter.key !== poseDebouncer.current) candidate = enter.key;
+    else if (exit.key !== poseDebouncer.current) candidate = enter.key;
+    else candidate = poseDebouncer.current;
+  }
+  const stableKey = poseDebouncer.update(candidate);
+  const best = stableKey
+    ? { key: stableKey, nearest: enter.nearest, distance: distances[stableKey] ?? Infinity }
+    : { key: null, nearest: enter.nearest, distance: enter.distance };
+  const hold = poseTrigger.update(stableKey, t, settings);
   update.pose = { distances, ...best, progress: hold.progress };
   if (hold.fired && live) {
     update.fired = hold.fired;

@@ -4,7 +4,7 @@ import { parse } from '../src/input/parser.js';
 import { poseFeatures, poseDistance, handSpeed, handSpread, OneEuroFilter, HandLandmarkSmoother } from '../src/input/gestures/features.js';
 import { parseGestures, emptyData } from '../src/input/gestures/store.js';
 import { checkPose } from '../src/input/gestures/recorder.js';
-import { distancesPerShape, pickBest, nearestOtherShape, HoldTrigger } from '../src/input/gestures/poseMatcher.js';
+import { distancesPerShape, pickBest, nearestOtherShape, HoldTrigger, FrameDebouncer } from '../src/input/gestures/poseMatcher.js';
 import { dtw, resample, autoTrim, buildTemplate, MotionWatcher, TEMPLATE_LEN } from '../src/input/gestures/motionMatcher.js';
 import { describeScene, colorWord, MAX_LISTED } from '../src/ai/sceneContext.js';
 import { parseReply, validateActions, UnreadableReply } from '../src/ai/validate.js';
@@ -218,6 +218,23 @@ test('handSpeed and handSpread', () => {
   assert(handSpeed(a, b, 100) > 5, 'moving hands are fast');
   eq(handSpeed(a, a, 100), 0);
   assert(handSpread(twoHands(0, 0, 0.1, 0.4)) > handSpread(twoHands()), 'farther apart = bigger spread');
+});
+
+test('FrameDebouncer: enter and exit require consecutive frames', () => {
+  const debouncer = new FrameDebouncer({ enterFrames: 2, exitFrames: 3 });
+  eq(debouncer.update('cube'), null);
+  eq(debouncer.update('cube'), 'cube');
+  eq(debouncer.update(null), 'cube');
+  eq(debouncer.update(null), 'cube');
+  eq(debouncer.update(null), null);
+});
+
+test('FrameDebouncer: a changed candidate changes only after debounce', () => {
+  const debouncer = new FrameDebouncer({ enterFrames: 2, exitFrames: 2 });
+  debouncer.update('cube');
+  eq(debouncer.update('cube'), 'cube');
+  eq(debouncer.update('sphere'), 'cube');
+  eq(debouncer.update('sphere'), 'sphere');
 });
 
 test('One Euro filter: steady jitter is reduced', () => {

@@ -49,6 +49,45 @@ export function nearestOtherShape(sample, poses, exceptShape) {
   return found;
 }
 
+/** Frame debouncer: a candidate must remain consistent before pose state is changed. */
+export class FrameDebouncer {
+  constructor({ enterFrames = 2, exitFrames = 3 } = {}) {
+    this.enterFrames = enterFrames;
+    this.exitFrames = exitFrames;
+    this.current = null;
+    this.desired = null;
+    this.desiredFrames = 0;
+  }
+
+  /** Return the stable state after enter or exit debounce. */
+  update(candidate) {
+    if (candidate === this.current) {
+      this.desired = null;
+      this.desiredFrames = 0;
+      return this.current;
+    }
+    if (candidate === this.desired) this.desiredFrames++;
+    else {
+      this.desired = candidate;
+      this.desiredFrames = 1;
+    }
+    const framesNeeded = candidate === null ? this.exitFrames : this.enterFrames;
+    if (this.desiredFrames >= framesNeeded) {
+      this.current = candidate;
+      this.desired = null;
+      this.desiredFrames = 0;
+    }
+    return this.current;
+  }
+
+  /** Clear pending candidate state when recognition is paused or the camera is lost. */
+  reset() {
+    this.current = null;
+    this.desired = null;
+    this.desiredFrames = 0;
+  }
+}
+
 /**
  * Hold + cooldown: a candidate fires only after being seen continuously for holdMs,
  * then nothing fires for cooldownMs, and the same one can't fire again until the

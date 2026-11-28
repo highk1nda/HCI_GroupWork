@@ -5,7 +5,7 @@
 // left hand (camera.js converts MediaPipe's output into this form).
 
 /** @typedef {{ x: number, y: number, z?: number }} Point */
-/** @typedef {{ label: 'Left' | 'Right', points: Point[] }} Hand */
+/** @typedef {{ label: 'Left' | 'Right', confidence?: number, points: Point[] }} Hand */
 
 export const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length; // average of a list
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); // 2D distance between two points

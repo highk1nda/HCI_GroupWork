@@ -17,6 +17,16 @@ export const DEFAULT_SETTINGS = {
   minCutoff: 1.2, // One Euro base cutoff: lower values smooth more
   beta: 0.12, // One Euro speed coefficient: higher values follow fast movement sooner
   dCutoff: 1.0, // derivative cutoff used to estimate landmark velocity
+  confidenceEnter: 0.75, // accept a hand when handedness confidence reaches this level
+  confidenceExit: 0.55, // keep it only while confidence stays above this lower level
+  confidenceFrames: 2, // consecutive frames needed to enter or exit confidence
+  dropoutFrames: 3, // missing/low-confidence frames tolerated before hand lost
+  stillEnterFrames: 2, // consecutive still frames needed to enter the still state
+  movingEnterFrames: 2, // consecutive moving frames needed to enter the moving state
+  poseEnterThreshold: 0.35, // stricter pose match needed to enter a candidate
+  poseExitThreshold: 0.45, // looser match tolerated while a pose remains active
+  poseEnterFrames: 2, // consecutive matching frames needed before pose state changes
+  poseExitFrames: 3, // consecutive misses needed before pose state changes
 };
 
 let data = emptyData();
@@ -177,6 +187,16 @@ export function parseGestures(text) {
     minCutoff: num(s.minCutoff, 0.1, 10, DEFAULT_SETTINGS.minCutoff),
     beta: num(s.beta, 0, 1, DEFAULT_SETTINGS.beta),
     dCutoff: num(s.dCutoff, 0.1, 10, DEFAULT_SETTINGS.dCutoff),
+    confidenceEnter: num(s.confidenceEnter, 0.1, 1, DEFAULT_SETTINGS.confidenceEnter),
+    confidenceExit: num(s.confidenceExit, 0.1, 1, DEFAULT_SETTINGS.confidenceExit),
+    confidenceFrames: num(s.confidenceFrames, 1, 10, DEFAULT_SETTINGS.confidenceFrames),
+    dropoutFrames: num(s.dropoutFrames, 0, 10, DEFAULT_SETTINGS.dropoutFrames),
+    stillEnterFrames: num(s.stillEnterFrames, 1, 10, DEFAULT_SETTINGS.stillEnterFrames),
+    movingEnterFrames: num(s.movingEnterFrames, 1, 10, DEFAULT_SETTINGS.movingEnterFrames),
+    poseEnterThreshold: num(s.poseEnterThreshold, 0.05, 2, DEFAULT_SETTINGS.poseEnterThreshold),
+    poseExitThreshold: num(s.poseExitThreshold, 0.05, 2, DEFAULT_SETTINGS.poseExitThreshold),
+    poseEnterFrames: num(s.poseEnterFrames, 1, 10, DEFAULT_SETTINGS.poseEnterFrames),
+    poseExitFrames: num(s.poseExitFrames, 1, 10, DEFAULT_SETTINGS.poseExitFrames),
   };
 
   const isNums = (a, len) => Array.isArray(a) && (len == null || a.length === len) && a.every(Number.isFinite);
