@@ -1,7 +1,7 @@
 // Tiny in-browser test runner (stands in for Vitest until the project has a Node toolchain).
 import { History } from '../src/commands/history.js';
 import { parse } from '../src/input/parser.js';
-import { poseFeatures, poseDistance, handSpeed, handSpread, OneEuroFilter, HandLandmarkSmoother } from '../src/input/gestures/features.js';
+import { poseFeatures, poseDistance, handSpeed, handSpread, OneEuroFilter, HandLandmarkSmoother, classifyHandPose, classifyHands, mapHandednessLabel } from '../src/input/gestures/features.js';
 import { parseGestures, emptyData } from '../src/input/gestures/store.js';
 import { checkPose } from '../src/input/gestures/recorder.js';
 import { distancesPerShape, pickBest, nearestOtherShape, HoldTrigger, FrameDebouncer } from '../src/input/gestures/poseMatcher.js';
@@ -268,6 +268,94 @@ test('hand landmark smoother: each hand and reset stay independent', () => {
   smoother.reset();
   const reset = smoother.filter([makeHand('Left', 0.5, 0.5)], 32);
   eq(reset[0].points[0].x, 0.5);
+});
+
+function semanticHand(kind) {
+  const points = Array.from({ length: 21 }, () => ({ x: 0, y: 0 }));
+  points[0] = { x: 0, y: 0 };
+  points[2] = { x: 0.5, y: 0.5 };
+  points[5] = { x: 0, y: 1 };
+  points[9] = { x: 0, y: 1 };
+  points[13] = { x: 0.4, y: 1 };
+  points[17] = { x: -0.4, y: 1 };
+  const fingers = [[8, 5], [12, 9], [16, 13], [20, 17]];
+  const pips = { 8: 6, 12: 10, 16: 14, 20: 18 };
+  for (const [tip, mcp] of fingers) {
+    points[pips[tip]] = kind === 'open'
+      ? { x: points[mcp].x, y: 1.2 }
+      : kind === 'pointing' && tip === 8
+        ? { x: points[mcp].x, y: 1.2 }
+        : { x: points[mcp].x, y: 1.05 };
+    points[tip] = kind === 'open'
+      ? { x: points[mcp].x, y: 2 }
+      : kind === 'pointing' && tip === 8
+        ? { x: 0, y: 2 }
+        : { x: points[mcp].x, y: 1.25 };
+  }
+  points[4] = kind === 'pinch' ? { x: 0.1, y: 1.1 } : { x: 0.5, y: 1 };
+  points[8] = kind === 'pinch' ? { x: 0.05, y: 1.1 } : points[8];
+  return { label: 'Right', points };
+}
+
+test('semantic poses: pinch, open, fist, and pointing use normalized landmarks', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const pinch = classifyHandPose(semanticHand('pinch'), settings);
+  const open = classifyHandPose(semanticHand('open'), settings);
+  const fist = classifyHandPose(semanticHand('fist'), settings);
+  const pointing = classifyHandPose(semanticHand('pointing'), settings);
+  assert(pinch.pinch && pinch.pinchDistance < 0.3, 'thumb-index pinch should activate');
+  assert(open.open, 'flat open hand should activate');
+  assert(fist.fist, 'closed fingers should activate');
+  assert(pointing.pointing, 'index-only pointing should activate');
+});
+
+test('semantic poses: two-hand pinch requires both hands', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('pinch'), label: 'Left' };
+  const right = semanticHand('pinch');
+  assert(classifyHands([left, right], settings).twoHandPinch);
+  assert(!classifyHands([left, semanticHand('open')], settings).twoHandPinch);
+});
+
+test('semantic poses: different one-hand signals are marked mixed', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('pointing'), label: 'Left' };
+  const right = { ...semanticHand('fist'), label: 'Right' };
+  const result = classifyHands([left, right], settings);
+  assert(result.mixed, 'conflicting patterns should not become one gesture');
+  assert(result.conflict?.type === 'mixed');
+});
+
+test('semantic poses: open is never classified as fist', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const open = classifyHandPose(semanticHand('open'), settings);
+  assert(open.open && !open.fist && open.pattern === 'open');
+});
+
+test('semantic poses: open/fist pair is visibly mixed', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('open'), label: 'Left' };
+  const right = { ...semanticHand('fist'), label: 'Right' };
+  const result = classifyHands([left, right], settings);
+  assert(result.mixed);
+  assert(result.conflict.message.includes('open'));
+  assert(result.conflict.message.includes('fist'));
+});
+
+test('semantic poses: left/right labels are included in mixed messages', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('open'), label: 'Left' };
+  const right = { ...semanticHand('fist'), label: 'Right' };
+  const message = classifyHands([left, right], settings).conflict.message;
+  assert(message.startsWith('Left:'));
+  assert(message.includes('/ Right:'));
+});
+
+test('handedness mapping: camera label swap is explicit and reversible', () => {
+  eq(mapHandednessLabel('Left', true), 'Right');
+  eq(mapHandednessLabel('Right', true), 'Left');
+  eq(mapHandednessLabel('Left', false), 'Left');
+  eq(mapHandednessLabel('Right', false), 'Right');
 });
 
 test('store: export/import round-trips the same data', () => {

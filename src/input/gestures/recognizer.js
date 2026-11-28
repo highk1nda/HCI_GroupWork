@@ -2,7 +2,7 @@ import { FEATURES } from '../../config.js';
 import { dispatch } from '../../intents/dispatcher.js';
 import * as recorder from './recorder.js';
 import * as store from './store.js';
-import { poseFeatures, handSpeed, handSpread, wristCenter, HandLandmarkSmoother } from './features.js';
+import { poseFeatures, handSpeed, handSpread, wristCenter, HandLandmarkSmoother, classifyHands } from './features.js';
 import { distancesPerShape, pickBest, HoldTrigger, FrameDebouncer } from './poseMatcher.js';
 import { MotionWatcher } from './motionMatcher.js';
 
@@ -40,6 +40,7 @@ const motionTrigger = new HoldTrigger();
 const motions = new MotionWatcher();
 const landmarkSmoother = new HandLandmarkSmoother(store.settings());
 const poseDebouncer = new FrameDebouncer();
+const semanticDebouncer = new FrameDebouncer();
 const listeners = [];
 
 /** Pause / resume firing (the Hand settings dialog pauses it while open). */
@@ -48,6 +49,7 @@ export function setSuppressed(value) {
   poseTrigger.reset();
   motionTrigger.reset();
   poseDebouncer.reset();
+  semanticDebouncer.reset();
   follow = null;
 }
 
@@ -63,6 +65,8 @@ export function onFrame(hands, t) {
   landmarkSmoother.updateSettings(settings);
   poseDebouncer.enterFrames = settings.poseEnterFrames;
   poseDebouncer.exitFrames = settings.poseExitFrames;
+  semanticDebouncer.enterFrames = settings.semanticFrames;
+  semanticDebouncer.exitFrames = settings.semanticFrames;
 
   // Use handedness confidence to reject unstable detections. The lower exit
   // threshold keeps a hand tracked through brief confidence dips.
@@ -93,6 +97,7 @@ export function onFrame(hands, t) {
     tracking && confident.length ? landmarkSmoother.filter(confident, t) : (landmarkSmoother.reset(), []);
   if (!tracking) {
     poseDebouncer.reset();
+    semanticDebouncer.reset();
     poseTrigger.reset();
     motionTrigger.reset();
     motions.clear();
@@ -125,7 +130,33 @@ export function onFrame(hands, t) {
   prev = { hands: smoothed, t };
 
   const live = settings.enabled && !suppressed && store.hasAnyGesture();
-  const update = { hands: smoothed, confidence, lostFrames, speed, still, live, pose: null, motion: null, follow: null, fired: null };
+  const classified = classifyHands(smoothed, settings);
+  const rawSemantic = classified.conflict
+    ? `Left: ${classified.hands.find((h) => h.label === 'Left')?.pattern ?? 'neutral'} / Right: ${classified.hands.find((h) => h.label === 'Right')?.pattern ?? 'neutral'}`
+    : classified.twoHandPinch ? 'two-pinch'
+      : classified.pinch ? 'pinch'
+      : classified.pointing ? 'pointing'
+      : classified.fist ? 'fist'
+      : classified.open ? 'open'
+      : null;
+  const semanticKey = semanticDebouncer.update(rawSemantic);
+  const update = {
+    hands: smoothed,
+    confidence,
+    lostFrames,
+    speed,
+    still,
+    live,
+    pose: null,
+    motion: null,
+    follow: null,
+    fired: null,
+    semantic: {
+      key: semanticKey,
+      rawKey: rawSemantic,
+      ...classified,
+    },
+  };
 
   if (smoothed.length) motions.push(smoothed, t);
   else motions.clear();

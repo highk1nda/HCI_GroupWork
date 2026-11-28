@@ -10,6 +10,12 @@
 export const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length; // average of a list
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); // 2D distance between two points
 
+/** Map MediaPipe's handedness category according to the active camera orientation. */
+export function mapHandednessLabel(categoryName, swap = true) {
+  const label = categoryName === 'Left' || categoryName === 'Right' ? categoryName : 'Left';
+  return swap ? (label === 'Left' ? 'Right' : 'Left') : label;
+}
+
 /** Low-pass filter for one coordinate: strong smoothing at rest, fast response during movement. */
 export class OneEuroFilter {
   constructor({ minCutoff = 1.2, beta = 0.12, dCutoff = 1.0 } = {}) {
@@ -175,4 +181,130 @@ export function handSpread(hands) {
   if (hands.length < 2) return 0;
   const [a, b] = sortHands(hands);
   return dist(a.points[0], b.points[0]) / palmSize(hands);
+}
+
+/** Angle in degrees at point b, formed by points a-b-c. */
+export function jointAngle(a, b, c) {
+  const ab = { x: a.x - b.x, y: a.y - b.y };
+  const cb = { x: c.x - b.x, y: c.y - b.y };
+  const denom = Math.hypot(ab.x, ab.y) * Math.hypot(cb.x, cb.y);
+  if (!denom) return 180;
+  const cosine = (ab.x * cb.x + ab.y * cb.y) / denom;
+  return (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
+}
+
+/** Tip-to-MCP distance for one finger, normalized by wrist-to-middle-MCP palm size. */
+export function tipToMcpRatio(hand, tipIndex, mcpIndex) {
+  const size = dist(hand.points[0], hand.points[9]) || 1;
+  return dist(hand.points[tipIndex], hand.points[mcpIndex]) / size;
+}
+
+/** Semantic one-hand pose scores and normalized measurements. */
+export function classifyHandPose(hand, settings = {}) {
+  if (!hand?.points?.length) return null;
+  const size = dist(hand.points[0], hand.points[9]) || 1;
+  const pinchDistance = dist(hand.points[4], hand.points[8]) / size;
+  const fingerSpecs = [
+    { tip: 8, pip: 6, mcp: 5 },
+    { tip: 12, pip: 10, mcp: 9 },
+    { tip: 16, pip: 14, mcp: 13 },
+    { tip: 20, pip: 18, mcp: 17 },
+  ];
+  const fingerStates = fingerSpecs.map(({ tip, pip, mcp }) => {
+    const tipToPip = dist(hand.points[tip], hand.points[pip]) / size;
+    const tipToMcp = dist(hand.points[tip], hand.points[mcp]) / size;
+    const angle = jointAngle(hand.points[mcp], hand.points[pip], hand.points[tip]);
+    const straightAngle = settings.fingerStraightAngle ?? 145;
+    const curlAngle = settings.fingerCurlAngle ?? 105;
+    const straightLength = settings.fingerExtended ?? 0.75;
+    const curlLength = settings.fingerCurled ?? 0.55;
+    const straight = tipToPip >= straightLength * 0.6
+      && tipToMcp >= straightLength
+      && angle >= straightAngle;
+    const curled = tipToPip <= curlLength * 1.05
+      && tipToMcp <= straightLength
+      && (angle <= curlAngle || tipToMcp <= curlLength);
+    return {
+      tipToPip,
+      tipToMcp,
+      angle,
+      straight,
+      curled,
+    };
+  });
+  const thumbRatio = tipToMcpRatio(hand, 4, 2);
+  const tipToMcpRatios = fingerSpecs.map(({ tip, mcp }) => dist(hand.points[tip], hand.points[mcp]) / size);
+
+  const pinchEnter = settings.pinchEnter ?? 0.25;
+  const pinchExit = settings.pinchExit ?? 0.32;
+  const pinchEnterHit = pinchDistance <= pinchEnter;
+  const pinchExitHit = pinchDistance <= pinchExit;
+  const pinchScore = pinchEnterHit ? 1 : pinchExitHit ? 0.5 : 0;
+  const straightCount = fingerStates.filter((finger) => finger.straight).length;
+  const curledCount = fingerStates.filter((finger) => finger.curled).length;
+  const extendedCount = straightCount;
+  const fistCount = curledCount;
+  const highFingerCount = tipToMcpRatios.filter((ratio) => ratio >= (settings.fingerExtended ?? 0.75)).length;
+  const lowFingerCount = tipToMcpRatios.filter((ratio) => ratio <= (settings.fingerCurled ?? 0.55)).length;
+  const openScore = Math.max(0, Math.min(1, Math.max(extendedCount, highFingerCount) / 4));
+  const fistScore = Math.max(0, Math.min(1, Math.max(fistCount, lowFingerCount) / 4));
+  const indexPointed = fingerStates[0].straight;
+  const otherCurled = fingerStates.slice(1).filter((finger) => finger.curled).length >= 2;
+  const pointingScore = indexPointed && otherCurled ? 1 : 0;
+  const pinch = pinchEnterHit;
+  const fist = lowFingerCount >= 3 && highFingerCount <= 1 && !pinch;
+  const open = highFingerCount >= 3 && lowFingerCount <= 1;
+  const pointing = pointingScore === 1 && !pinch && !open;
+  const pattern = pinch ? 'pinch'
+    : pointing ? 'pointing'
+    : open ? 'open'
+    : fist ? 'fist'
+    : 'neutral';
+
+  return {
+    pinchDistance,
+    pinchScore,
+    pinch,
+    fistScore,
+    fist,
+    openScore,
+    open,
+    pointingScore,
+    pointing,
+    pattern,
+    thumbRatio,
+    fingerStates,
+  };
+}
+
+/** Classify semantic poses for one or two hands without absolute screen coordinates. */
+export function classifyHands(hands, settings = {}) {
+  const sorted = sortHands(hands);
+  const one = sorted.map((hand) => ({
+    label: hand.label,
+    sourceLabel: hand.sourceLabel ?? null,
+    ...classifyHandPose(hand, settings),
+  }));
+  const twoPinching = one.length === 2 && one.every((hand) => hand.pinch);
+  const patterns = one.map((hand) => hand.pattern);
+  const mixed = one.length === 2
+    && one[0].pattern !== 'neutral'
+    && one[1].pattern !== 'neutral'
+    && patterns[0] !== patterns[1];
+  return {
+    hands: one,
+    mixed,
+    conflict: mixed
+      ? {
+          type: 'mixed',
+          message: `${one[0].label}: ${patterns[0]} / ${one[1].label}: ${patterns[1]}`,
+          hands: one,
+        }
+      : null,
+    pinch: one.length === 1 && one[0].pinch,
+    twoHandPinch: twoPinching,
+    fist: one.find((hand) => hand.fist) ?? null,
+    open: one.find((hand) => hand.open) ?? null,
+    pointing: one.find((hand) => hand.pointing) ?? null,
+  };
 }

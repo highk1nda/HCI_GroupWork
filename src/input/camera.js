@@ -2,6 +2,8 @@ import { FEATURES } from '../config.js';
 import { toast } from '../ui/statusBar.js';
 import { openSourcePicker } from '../ui/cameraPicker.js';
 import { drawHands } from '../ui/handDraw.js';
+import * as gestureStore from './gestures/store.js';
+import { mapHandednessLabel } from './gestures/features.js';
 
 // Cam mode: pick a video source, show it as a mirrored corner preview, and run
 // MediaPipe HandLandmarker on it. Each frame's hands go to onHandsFrame() listeners
@@ -294,13 +296,14 @@ async function startDetection(token) {
 /**
  * MediaPipe result -> hands as the user sees them in the mirrored preview:
  * x flipped, and Left / Right meaning the user's own hands.
- * MediaPipe labels handedness as if the image were mirrored (selfie); our video frames
- * aren't, so its labels come out swapped and are flipped back here.
+ * The video frame sent to MediaPipe is unmirrored, so map its selfie-oriented
+ * handedness category to the user's anatomical left and right.
  */
 function toUserHands(result) {
   const sides = result.handedness ?? result.handednesses ?? [];
   return result.landmarks.map((points, i) => ({
-    label: sides[i]?.[0]?.categoryName === 'Left' ? 'Right' : 'Left', // swap the label back
+    label: mapHandednessLabel(sides[i]?.[0]?.categoryName, gestureStore.settings().swapHandedness),
+    sourceLabel: sides[i]?.[0]?.categoryName ?? 'Unknown',
     confidence: Number.isFinite(sides[i]?.[0]?.score) ? sides[i][0].score : 1,
     points: points.map((p) => ({ x: 1 - p.x, y: p.y, z: p.z })), // mirror x, like a selfie
   }));
