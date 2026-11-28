@@ -1,7 +1,7 @@
 // Tiny in-browser test runner (stands in for Vitest until the project has a Node toolchain).
 import { History } from '../src/commands/history.js';
 import { parse } from '../src/input/parser.js';
-import { poseFeatures, poseDistance, handSpeed, handSpread } from '../src/input/gestures/features.js';
+import { poseFeatures, poseDistance, handSpeed, handSpread, OneEuroFilter, HandLandmarkSmoother } from '../src/input/gestures/features.js';
 import { parseGestures, emptyData } from '../src/input/gestures/store.js';
 import { checkPose } from '../src/input/gestures/recorder.js';
 import { distancesPerShape, pickBest, nearestOtherShape, HoldTrigger } from '../src/input/gestures/poseMatcher.js';
@@ -218,6 +218,39 @@ test('handSpeed and handSpread', () => {
   assert(handSpeed(a, b, 100) > 5, 'moving hands are fast');
   eq(handSpeed(a, a, 100), 0);
   assert(handSpread(twoHands(0, 0, 0.1, 0.4)) > handSpread(twoHands()), 'farther apart = bigger spread');
+});
+
+test('One Euro filter: steady jitter is reduced', () => {
+  const filter = new OneEuroFilter({ minCutoff: 0.5, beta: 0.05 });
+  let rawError = 0;
+  let filteredError = 0;
+  let filtered = 0;
+  for (let i = 0; i < 60; i++) {
+    const raw = (i % 2 ? 0.08 : -0.08);
+    filtered = filter.filter(raw, i * 16.667);
+    rawError += Math.abs(raw);
+    filteredError += Math.abs(filtered);
+  }
+  assert(filteredError < rawError * 0.5, 'filtered signal should have much less jitter');
+});
+
+test('One Euro filter: movement step responds quickly', () => {
+  const filter = new OneEuroFilter({ minCutoff: 1.2, beta: 0.35 });
+  filter.filter(0, 0);
+  let value = 0;
+  for (let i = 1; i <= 12; i++) value = filter.filter(1, i * 16.667);
+  assert(value > 0.8, 'a fast step should be mostly followed within 200 ms');
+});
+
+test('hand landmark smoother: each hand and reset stay independent', () => {
+  const smoother = new HandLandmarkSmoother({ minCutoff: 1.2, beta: 0.12, dCutoff: 1 });
+  const first = smoother.filter([makeHand('Left', 0.5, 0.5)], 0);
+  const second = smoother.filter([makeHand('Left', 0.55, 0.5)], 16);
+  assert(second[0].points.length === 21);
+  assert(first[0].points[0].x !== second[0].points[0].x);
+  smoother.reset();
+  const reset = smoother.filter([makeHand('Left', 0.5, 0.5)], 32);
+  eq(reset[0].points[0].x, 0.5);
 });
 
 test('store: export/import round-trips the same data', () => {

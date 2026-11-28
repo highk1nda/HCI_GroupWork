@@ -210,6 +210,14 @@ function renderMain() {
         <input type="range" data-set="holdMs" min="200" max="1500" step="100" value="${s.holdMs}" /></label>
       <label class="hs-slider">Pause after a gesture <output data-out="cooldownMs">${(s.cooldownMs / 1000).toFixed(1)} s</output>
         <input type="range" data-set="cooldownMs" min="500" max="3000" step="100" value="${s.cooldownMs}" /></label>
+      <label class="hs-slider">Landmark smoothing <output data-out="minCutoff">${s.minCutoff.toFixed(2)}</output>
+        <input type="range" data-set="minCutoff" min="0.1" max="5" step="0.1" value="${s.minCutoff}" />
+        <small>Lower = steadier at rest, but slower to respond.</small></label>
+      <label class="hs-slider">Fast-movement response <output data-out="beta">${s.beta.toFixed(2)}</output>
+        <input type="range" data-set="beta" min="0" max="1" step="0.01" value="${s.beta}" />
+        <small>Higher = faster landmark response while moving.</small></label>
+      <label class="hs-slider">Speed estimation <output data-out="dCutoff">${s.dCutoff.toFixed(2)}</output>
+        <input type="range" data-set="dCutoff" min="0.1" max="5" step="0.1" value="${s.dCutoff}" /></label>
     </section>
     <footer class="hs-foot">
       <button type="button" data-foot="export">Export JSON</button>
@@ -277,7 +285,10 @@ function renderMain() {
     input.addEventListener('input', () => {
       if (input.type === 'checkbox') return store.updateSettings({ [key]: input.checked });
       const value = Number(input.value);
-      out.textContent = key === 'threshold' ? value.toFixed(2) : `${(value / 1000).toFixed(1)} s`;
+      out.textContent =
+        key === 'threshold' || key === 'minCutoff' || key === 'beta' || key === 'dCutoff'
+          ? value.toFixed(2)
+          : `${(value / 1000).toFixed(1)} s`;
     });
     // sliders save when released, so the panel doesn't re-render mid-drag
     input.addEventListener('change', () => {

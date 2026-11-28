@@ -14,6 +14,9 @@ export const DEFAULT_SETTINGS = {
   holdMs: 600, // how long a pose must be held before it fires
   cooldownMs: 1500, // pause after a gesture fired
   continuous: true, // zoom / orbit keep following the hand while the motion goes on
+  minCutoff: 1.2, // One Euro base cutoff: lower values smooth more
+  beta: 0.12, // One Euro speed coefficient: higher values follow fast movement sooner
+  dCutoff: 1.0, // derivative cutoff used to estimate landmark velocity
 };
 
 let data = emptyData();
@@ -171,6 +174,9 @@ export function parseGestures(text) {
     holdMs: num(s.holdMs, 0, 5000, DEFAULT_SETTINGS.holdMs),
     cooldownMs: num(s.cooldownMs, 0, 10000, DEFAULT_SETTINGS.cooldownMs),
     continuous: typeof s.continuous === 'boolean' ? s.continuous : DEFAULT_SETTINGS.continuous,
+    minCutoff: num(s.minCutoff, 0.1, 10, DEFAULT_SETTINGS.minCutoff),
+    beta: num(s.beta, 0, 1, DEFAULT_SETTINGS.beta),
+    dCutoff: num(s.dCutoff, 0.1, 10, DEFAULT_SETTINGS.dCutoff),
   };
 
   const isNums = (a, len) => Array.isArray(a) && (len == null || a.length === len) && a.every(Number.isFinite);

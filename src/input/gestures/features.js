@@ -10,6 +10,106 @@
 export const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length; // average of a list
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); // 2D distance between two points
 
+/** Low-pass filter for one coordinate: strong smoothing at rest, fast response during movement. */
+export class OneEuroFilter {
+  constructor({ minCutoff = 1.2, beta = 0.12, dCutoff = 1.0 } = {}) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.dCutoff = dCutoff;
+    this.lastTime = null;
+    this.lastValue = null;
+    this.lastDerivative = 0;
+  }
+
+  /** Filter a value; the first frame initializes the filter. */
+  filter(value, timeMs) {
+    if (this.lastValue === null) {
+      this.lastValue = value;
+      this.lastTime = timeMs;
+      return value;
+    }
+    const dt = Math.max(1, timeMs - this.lastTime) / 1000;
+    this.lastTime = timeMs;
+    const derivative = (value - this.lastValue) / dt;
+    const alphaD = this.alpha(this.dCutoff, dt);
+    this.lastDerivative = alphaD * derivative + (1 - alphaD) * this.lastDerivative;
+    const cutoff = this.minCutoff + this.beta * Math.abs(this.lastDerivative);
+    const alpha = this.alpha(cutoff, dt);
+    this.lastValue = alpha * value + (1 - alpha) * this.lastValue;
+    return this.lastValue;
+  }
+
+  /** Convert a cutoff frequency to a low-pass coefficient. */
+  alpha(cutoff, dt) {
+    const tau = 1 / (2 * Math.PI * cutoff);
+    return 1 / (1 + tau / dt);
+  }
+
+  /** Start this landmark fresh after it was lost or reinitialized. */
+  reset() {
+    this.lastTime = null;
+    this.lastValue = null;
+    this.lastDerivative = 0;
+  }
+}
+
+/** One Euro filters for every coordinate of every MediaPipe landmark. */
+export class HandLandmarkSmoother {
+  constructor(settings = {}) {
+    this.settings = settings;
+    this.filters = new Map();
+  }
+
+  /** Apply the same tuned filter to x, y, and z without storing frames or raw logs. */
+  filter(hands, timeMs) {
+    const active = new Set();
+    const filtered = hands.map((hand) => {
+      const handKey = hand.label;
+      active.add(handKey);
+      return {
+        ...hand,
+        points: hand.points.map((point, index) => {
+          const key = `${handKey}:${index}`;
+          let list = this.filters.get(key);
+          if (!list) {
+            list = ['x', 'y', 'z'].map(() => new OneEuroFilter(this.settings));
+            this.filters.set(key, list);
+          }
+          return {
+            x: list[0].filter(point.x, timeMs),
+            y: list[1].filter(point.y, timeMs),
+            z: point.z == null ? undefined : list[2].filter(point.z, timeMs),
+          };
+        }),
+      };
+    });
+
+    // Labels are stable enough to keep separate Left and Right filters. A label
+    // disappearing or changing hands clears only landmarks that are no longer used.
+    for (const key of this.filters.keys()) {
+      if (![...active].some((label) => key.startsWith(`${label}:`))) this.filters.delete(key);
+    }
+    return filtered;
+  }
+
+  /** Remove all landmark state for a clean start or camera restart. */
+  reset() {
+    this.filters.clear();
+  }
+
+  /** Replace live tuning values without recreating recognition state. */
+  updateSettings(settings) {
+    this.settings = settings;
+    for (const filters of this.filters.values()) {
+      for (const filter of filters) Object.assign(filter, {
+        minCutoff: settings.minCutoff,
+        beta: settings.beta,
+        dCutoff: settings.dCutoff,
+      });
+    }
+  }
+}
+
 /** Left hand first, then right. Two hands with the same label: leftmost wrist first. */
 export function sortHands(hands) {
   return [...hands].sort((a, b) =>

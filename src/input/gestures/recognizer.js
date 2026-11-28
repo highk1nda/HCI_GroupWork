@@ -2,7 +2,7 @@ import { FEATURES } from '../../config.js';
 import { dispatch } from '../../intents/dispatcher.js';
 import * as recorder from './recorder.js';
 import * as store from './store.js';
-import { poseFeatures, handSpeed, handSpread, wristCenter } from './features.js';
+import { poseFeatures, handSpeed, handSpread, wristCenter, HandLandmarkSmoother } from './features.js';
 import { distancesPerShape, pickBest, HoldTrigger } from './poseMatcher.js';
 import { MotionWatcher } from './motionMatcher.js';
 
@@ -34,6 +34,7 @@ let follow = null; // continuous control: { action, hands, spread, x }
 const poseTrigger = new HoldTrigger();
 const motionTrigger = new HoldTrigger();
 const motions = new MotionWatcher();
+const landmarkSmoother = new HandLandmarkSmoother(store.settings());
 const listeners = [];
 
 /** Pause / resume firing (the Hand settings dialog pauses it while open). */
@@ -52,11 +53,14 @@ export function onRecognizerUpdate(fn) {
 
 /** @param {import('./features.js').Hand[]} hands @param {number} t ms */
 export function onFrame(hands, t) {
-  if (recorder.isRecording()) return recorder.feed(hands, t);
+  const settings = store.settings();
+  landmarkSmoother.updateSettings(settings);
+  const smoothed = hands.length ? landmarkSmoother.filter(hands, t) : (landmarkSmoother.reset(), []);
+  if (recorder.isRecording()) return recorder.feed(smoothed, t);
   if (!FEATURES.gestures) return;
 
   // MediaPipe sometimes loses the hands for a frame or two: skip short gaps
-  if (!hands.length) {
+  if (!smoothed.length) {
     missingSince ??= t;
     if (t - missingSince < DROPOUT_MS) return;
   } else {
@@ -64,29 +68,28 @@ export function onFrame(hands, t) {
   }
 
   // still or moving? (smoothed, with a gap between the two limits so it doesn't flicker)
-  const sameCount = prev?.hands.length === hands.length;
-  const raw = prev && sameCount ? handSpeed(prev.hands, hands, Math.max(10, t - prev.t)) : 0;
-  speed = hands.length && sameCount ? speed * 0.6 + raw * 0.4 : 0; // mostly old value + a bit of new = smooth
+  const sameCount = prev?.hands.length === smoothed.length;
+  const raw = prev && sameCount ? handSpeed(prev.hands, smoothed, Math.max(10, t - prev.t)) : 0;
+  speed = smoothed.length && sameCount ? speed * 0.6 + raw * 0.4 : 0; // mostly old value + a bit of new = smooth
   const wasStill = still;
   if (speed < STILL_BELOW) still = true;
   else if (speed > MOVING_ABOVE) still = false;
   if (still && !wasStill) stillSince = t;
-  prev = { hands, t };
+  prev = { hands: smoothed, t };
 
-  const settings = store.settings();
   const live = settings.enabled && !suppressed && store.hasAnyGesture();
-  const update = { hands, speed, still, live, pose: null, motion: null, follow: null, fired: null };
+  const update = { hands: smoothed, speed, still, live, pose: null, motion: null, follow: null, fired: null };
 
-  if (hands.length) motions.push(hands, t);
+  if (smoothed.length) motions.push(smoothed, t);
   else motions.clear();
 
   // decide what to do this frame: keep following, check poses, check motions, or nothing
   if (follow) {
-    followHands(hands, t, settings, update);
-  } else if (hands.length && still) {
-    matchPose(hands, t, settings, live, update);
+    followHands(smoothed, t, settings, update);
+  } else if (smoothed.length && still) {
+    matchPose(smoothed, t, settings, live, update);
     motionTrigger.update(null, t, settings);
-  } else if (hands.length) {
+  } else if (smoothed.length) {
     poseTrigger.update(null, t, settings);
     matchMotion(t, settings, live, update);
   } else {
