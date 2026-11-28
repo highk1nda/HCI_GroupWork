@@ -1,4 +1,4 @@
-// Keyboard shortcuts: Ctrl+Z / Y / S, 1-6 add shapes, W/E/R gizmo mode, Del, Esc, F focus.
+// Keyboard shortcuts: Ctrl+C/V/X/Z/Y/S, 1-6 shapes, W/E/R gizmo, Del, Esc, F focus.
 import { dispatch } from '../intents/dispatcher.js';
 import * as selection from '../scene/selection.js';
 import * as objects from '../scene/objects.js';
@@ -21,19 +21,37 @@ export function initShortcuts() {
     if (isTyping(e.target) || document.querySelector('dialog[open]')) return; // not while a dialog is open
     const key = e.key.toLowerCase();
 
+    
     if (e.ctrlKey || e.metaKey) {
       if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
         dispatch({ type: 'undo' }, 'keyboard');
+
       } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
         e.preventDefault();
         dispatch({ type: 'redo' }, 'keyboard');
+
+      } else if (key === 'c' || key === 'x') {
+        // Copy or cut the selected 3D objects
+        if (selection.getAll().length) {
+          e.preventDefault();
+          dispatch({
+            type: key === 'c' ? 'copy' : 'cut'
+          }, 'keyboard');
+        }
+
+      } else if (key === 'v') {
+        // Paste previously copied or cut objects
+        e.preventDefault();
+        dispatch({ type: 'paste' }, 'keyboard');
+
       } else if (key === 's') {
-        e.preventDefault(); // not the browser's save dialog
+        e.preventDefault();
         dispatch({ type: 'save' }, 'keyboard');
       }
       return;
     }
+
     if (e.altKey) return;
 
     const shapeIndex = Number(e.key) - 1; // key "1" -> first shape (cube), "2" -> sphere, ...
@@ -45,9 +63,12 @@ export function initShortcuts() {
     const id = selection.get();
     if (MODE_KEYS[key]) {
       selection.setMode(MODE_KEYS[key]);
-    } else if ((key === 'delete' || key === 'backspace') && id) {
+    } else if (
+      (key === 'delete' || key === 'backspace') &&
+      selection.getAll().length
+    ) {
       e.preventDefault();
-      dispatch({ type: 'delete', id }, 'keyboard');
+      dispatch({ type: 'deleteSelected' }, 'keyboard');
     } else if (key === 'escape') {
       dispatch({ type: 'select', id: null }, 'keyboard');
     } else if (key === 'f' && id) {

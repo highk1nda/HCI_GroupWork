@@ -18,11 +18,16 @@
 
 /** @typedef {Pick<SceneObject, 'position'|'rotation'|'scale'>} Transform */
 
+
 /**
  * What any input wants to happen (mouse, voice, gesture all emit these).
  * @typedef {{ type: 'add', shape: Shape, color?: string }
  *   | { type: 'delete', id: string }
  *   | { type: 'select', id: string | null }
+ *   | { type: 'copy' }
+ *   | { type: 'cut' }
+ *   | { type: 'paste' }
+ *   | { type: 'deleteSelected' }
  *   | { type: 'transform', id: string, before: Transform, after: Transform }
  *   | { type: 'setColor', id: string, color: string }
  *   | { type: 'clear' }

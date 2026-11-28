@@ -10,13 +10,15 @@ import { cloneTransform } from '../types.js';
 /** @typedef {'translate'|'rotate'|'scale'} GizmoMode */
 
 /** @type {string | null} */
-let selectedId = null;
+let selectedId = null;// Stores the last selected object
+let selectedIds = new Set();// Stores all selected objects
 /** @type {GizmoMode} */
 let mode = 'translate';
 /** @type {TransformControls} */
 let gizmo;
-/** @type {THREE.BoxHelper | null} */
-let highlight = null;
+/** @type {Map<string, THREE.BoxHelper>} */
+const highlights = new Map(); // Stores orange highlight boxes
+
 /** @type {import('../types.js').Transform | null} */
 let dragBefore = null;
 
@@ -28,6 +30,7 @@ export function onSelectionChange(fn) {
 const emit = () => listeners.forEach((fn) => fn());
 
 export const get = () => selectedId; // id of the selected object, or null
+export const getAll = () => [...selectedIds];// ids of all selected objects
 export const getMode = () => mode; // current gizmo mode
 
 /** Create the gizmo and hook up dragging and click picking. */
@@ -41,9 +44,13 @@ export function initSelection() {
   });
   // One drag = one undo step: snapshot on mouseDown, commit before/after on mouseUp.
   gizmo.addEventListener('mouseDown', () => {
-    dragBefore = selectedId ? cloneTransform(objects.toData(selectedId)) : null;
+    dragBefore = selectedId && selectedIds.size === 1
+    ? cloneTransform(objects.toData(selectedId))
+    : null;
   });
-  gizmo.addEventListener('objectChange', () => highlight?.update());
+  gizmo.addEventListener('objectChange', () => {
+    highlights.get(selectedId)?.update();
+  });
   gizmo.addEventListener('mouseUp', () => {
     if (!selectedId || !dragBefore) return;
     const before = dragBefore;
@@ -53,8 +60,15 @@ export function initSelection() {
   });
 
   objects.onObjectsChange((event, id) => {
-    if (event === 'remove' && id === selectedId) set(null);
-    if (event === 'update' && id === selectedId) highlight?.update();
+  // Remove deleted objects from the selection
+    if (event === 'remove' && selectedIds.has(id)) {
+      setMany(getAll().filter((selected) => objects.has(selected)));
+    }
+
+    // Update the orange outline when an object changes
+    if (event === 'update') {
+      highlights.get(id)?.update();
+    }
   });
 
   initPicking();
@@ -79,7 +93,13 @@ function initPicking() {
   // The gizmo's own pointerdown runs first (registered earlier), so gizmo.axis is fresh here.
   let down = null;
   el.addEventListener('pointerdown', (e) => {
-    down = { x: e.clientX, y: e.clientY, button: e.button, onGizmo: !!selectedId && gizmo.axis !== null };
+    down = {
+      x: e.clientX,
+      y: e.clientY,
+      button: e.button,
+      ctrl: e.ctrlKey || e.metaKey,
+      onGizmo: !!selectedId && gizmo.axis !== null
+    };
   });
   el.addEventListener('pointerup', (e) => {
     const start = down;
@@ -87,7 +107,13 @@ function initPicking() {
     if (!start || start.button !== 0 || e.button !== 0 || start.onGizmo) return;
     // ignore clicks that were really orbit drags
     if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
-    dispatch({ type: 'select', id: pick(e) }, 'mouse');
+    const id = pick(e);
+
+    if (start.ctrl || e.ctrlKey || e.metaKey) {
+      if (id) toggle(id);// Ctrl + Left Click adds or removes an object
+    } else {
+      dispatch({ type: 'select', id }, 'mouse');// Normal Left Click selects only one object
+    }
   });
   el.addEventListener('pointermove', (e) => {
     if (e.buttons || gizmo.dragging) return;
@@ -96,27 +122,71 @@ function initPicking() {
   });
 }
 
-/** Select an object (or null for none): attach the gizmo and draw the highlight box. @param {string | null} id */
-export function set(id) {
-  if (id && !objects.has(id)) id = null;
-  if (id === selectedId) return;
-  selectedId = id;
 
-  if (highlight) {
-    scene.remove(highlight);
-    highlight.dispose();
-    highlight = null;
+/**
+ * Selects one object or clears the selection.
+ * Keeps normal single-object selection working.
+ */
+export function set(id) {
+  setMany(id ? [id] : []);
+}
+
+/**
+ * Selects multiple objects and adds orange outlines.
+ * The last selected object becomes the primary selection.
+ */
+export function setMany(ids) {
+  const valid = [...new Set(ids)].filter((id) => objects.has(id));
+  const previous = getAll();
+
+  // Skip if selection hasn't changed
+  if (
+    valid.length === previous.length &&
+    valid.every((id, i) => id === previous[i])
+  ) return;
+
+  selectedIds = new Set(valid);
+  selectedId = valid.at(-1) ?? null;
+
+  // Remove previous highlight boxes
+  for (const helper of highlights.values()) {
+    scene.remove(helper);
+    helper.dispose();
   }
-  if (id) {
-    const mesh = objects.get(id);
-    gizmo.attach(mesh);
-    highlight = new THREE.BoxHelper(mesh, 0xff9800);
-    scene.add(highlight);
+  highlights.clear();
+
+  // Add an orange outline to every selected object
+  for (const id of valid) {
+    const helper = new THREE.BoxHelper(objects.get(id), 0xff9800);
+    highlights.set(id, helper);
+    scene.add(helper);
+  }
+
+  // Show transform controls only when one object is selected
+  if (valid.length === 1) {
+    gizmo.attach(objects.get(selectedId));
   } else {
     gizmo.detach();
   }
+
   emit();
 }
+
+/**
+ * Ctrl + Left Click adds or removes an object from selection.
+ */
+export function toggle(id) {
+  if (!objects.has(id)) return;
+
+  const ids = getAll();
+
+  if (selectedIds.has(id)) {
+    setMany(ids.filter((item) => item !== id));
+  } else {
+    setMany([...ids, id]);
+  }
+}
+
 
 /** Switch the gizmo between move, rotate and scale (W / E / R). @param {GizmoMode} next */
 export function setMode(next) {

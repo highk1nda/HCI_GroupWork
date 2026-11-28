@@ -1,6 +1,6 @@
 // Boot: create scene, UI, history, wire inputs.
 import { initViewport, onZoomChange, zoomBy } from './scene/viewport.js';
-import { initSelection, onSelectionChange, getMode, get as getSelected } from './scene/selection.js';
+import { initSelection, onSelectionChange, getMode, get as getSelected, getAll as getSelectedAll } from './scene/selection.js';
 import * as objects from './scene/objects.js';
 import { history } from './commands/history.js';
 import { dispatch } from './intents/dispatcher.js';
@@ -45,7 +45,13 @@ document.getElementById('zoom-out').addEventListener('click', () => zoomBy(1.25)
 const refreshStatus = () => {
   const id = getSelected();
   const mode = `Gizmo: ${MODE_NAMES[getMode()]} · W move · E rotate · R scale`;
-  setBaseStatus(id ? `Selected ${id} · ${mode} · F focus · Del delete` : `Nothing selected · click an object · ${mode}`);
+  const count = getSelectedAll().length;
+
+  setBaseStatus(count > 1
+    ? `Selected ${count} objects · Ctrl+click to add/remove · Ctrl+C/X/V · Del delete`
+    : id
+      ? `Selected ${id} · ${mode} · F focus · Del delete`
+      : `Nothing selected · click an object · ${mode}`);
 };
 onSelectionChange(refreshStatus);
 refreshStatus();

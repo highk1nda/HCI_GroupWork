@@ -6,11 +6,36 @@ import { DeleteObject } from '../commands/DeleteObject.js';
 import { TransformCmd } from '../commands/Transform.js';
 import { SetColor } from '../commands/SetColor.js';
 import { ClearAll } from '../commands/ClearAll.js';
+import { BatchCommand } from '../commands/Batch.js';
 import * as objects from '../scene/objects.js';
 import * as selection from '../scene/selection.js';
 import * as save from '../storage/save.js';
 import { zoomBy, orbitBy } from '../scene/viewport.js';
 import { sameTransform } from '../types.js';
+
+
+/** Stores copied 3D objects in memory. */
+let objectClipboard = [];
+let pasteCount = 0;
+
+/**
+ * Copies selected objects while preserving their properties.
+ * Stores copies in memory for later pasting.
+ */
+function copySelected() {
+  const ids = selection.getAll();
+
+  if (!ids.length) return false;
+
+  objectClipboard = ids
+    .filter(objects.has)
+    .map((id) => structuredClone(objects.toData(id)));
+
+  pasteCount = 0;
+
+  return objectClipboard.length > 0;
+}
+
 
 /**
  * Intent -> Command. The ONLY function that creates commands; every input
@@ -29,6 +54,85 @@ export function dispatch(i, source) {
     case 'delete':
       if (!objects.has(i.id)) return;
       return history.execute(new DeleteObject(objects.toData(i.id), source));
+
+    
+    // Deletes all selected objects as one undoable action.
+    case 'deleteSelected': {
+      const ids = selection.getAll();
+
+      if (!ids.length) return;
+
+      if (ids.length === 1) {
+        return dispatch({ type: 'delete', id: ids[0] }, source);
+      }
+
+      const commands = ids.map(
+        (id) => new DeleteObject(objects.toData(id), source)
+      );
+
+      return history.execute(
+        new BatchCommand(
+          commands,
+          `Delete ${ids.length} objects`,
+          source
+        )
+      );
+    }
+
+    // Copies selected objects without changing the workspace.
+    case 'copy':
+      return copySelected();
+
+    // Copies selected objects and removes them from the workspace.
+    case 'cut': {
+      if (!copySelected()) return;
+
+      const commands = objectClipboard.map(
+        (data) => new DeleteObject(data, source)
+      );
+
+      const label = commands.length === 1
+        ? `Cut ${objectClipboard[0].shape}`
+        : `Cut ${commands.length} objects`;
+
+      return history.execute(
+        new BatchCommand(commands, label, source)
+      );
+    }
+
+    // Creates new objects using the copied data.
+    case 'paste': {
+      if (!objectClipboard.length) return;
+
+      pasteCount += 1;
+      const offset = 0.7 * pasteCount;
+
+      const pasted = objectClipboard.map((data) => ({
+        ...structuredClone(data),
+        id: objects.newData(data.shape, data.color).id,
+        position: [
+          data.position[0] + offset,
+          data.position[1],
+          data.position[2] + offset
+        ]
+      }));
+
+      const commands = pasted.map(
+        (data) => new AddObject(data, source)
+      );
+
+      const label = pasted.length === 1
+        ? `Paste ${pasted[0].shape}`
+        : `Paste ${pasted.length} objects`;
+
+      history.execute(
+        new BatchCommand(commands, label, source)
+      );
+
+      return selection.setMany(
+        pasted.map((data) => data.id)
+      );
+    }
     case 'transform':
       // skip "changes" that didn't move anything, so a plain click doesn't fill the history
       if (!objects.has(i.id) || sameTransform(i.before, i.after)) return;
