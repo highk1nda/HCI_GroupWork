@@ -17,12 +17,14 @@ import * as recognizer from './input/gestures/recognizer.js';
 import { initHandSettings } from './ui/handSettings.js';
 import { initGestureOverlay } from './ui/gestureOverlay.js';
 import { initChatPanel } from './ui/chatPanel.js';
+import { initContextMenu } from './ui/contextMenu.js';
 
 const MODE_NAMES = { translate: 'Move', rotate: 'Rotate', scale: 'Scale' };
 
 initStatusBar();
 initViewport(document.getElementById('workspace'));
 initSelection();
+initContextMenu();
 initToolbar();
 initPalette();
 initHistoryPanel();

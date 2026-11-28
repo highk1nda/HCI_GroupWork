@@ -1455,3 +1455,72 @@ button.source-option:hover:not(:disabled) {
     min-height: 420px;
   }
 }
+
+
+/* ==========================================
+   RIGHT-CLICK OBJECT CONTEXT MENU
+   ========================================== */
+
+/* Main menu container */
+.object-context-menu {
+  position: absolute;
+  z-index: 30;
+
+  width: 174px;
+  padding: 5px;
+
+  display: flex;
+  flex-direction: column;
+
+  border: 1px solid var(--border, #444);
+  border-radius: 10px;
+
+  background: var(--card, #252525);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.25);
+}
+
+/* Hide the menu when not in use */
+.object-context-menu[hidden] {
+  display: none;
+}
+
+/* Menu buttons */
+.object-context-menu button {
+  display: block;
+  width: 100%;
+
+  padding: 8px 11px;
+
+  border: none;
+  border-radius: 6px;
+
+  background: transparent;
+  color: inherit;
+
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+
+  cursor: pointer;
+}
+
+/* Highlight enabled buttons on hover */
+.object-context-menu button:hover:not(:disabled),
+.object-context-menu button:focus-visible:not(:disabled) {
+  background: var(--accent-soft, rgba(100, 130, 255, 0.15));
+  outline: none;
+}
+
+/* Disabled buttons, including Rename */
+.object-context-menu button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Dividers between groups of actions */
+.object-context-menu .context-divider {
+  height: 1px;
+  margin: 5px 3px;
+
+  background: var(--border-soft, #555);
+}

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { scene, camera, renderer, controls } from './viewport.js';
 import * as objects from './objects.js';
+import * as groups from './groups.js';
 import { dispatch } from '../intents/dispatcher.js';
 import { cloneTransform } from '../types.js';
 
@@ -82,6 +83,14 @@ function previewGroupTransform() {
 }
 
 const listeners = [];
+
+let onRightClick = () => {};
+
+/** Set the callback for the canvas right-click menu. */
+export function onContextMenu(fn) {
+  onRightClick = fn;
+}
+
 /** Subscribe: fn runs when the selection or gizmo mode changes. @param {() => void} fn */
 export function onSelectionChange(fn) {
   listeners.push(fn);
@@ -274,6 +283,21 @@ function initPicking() {
       dispatch({ type: 'select', id }, 'mouse');// Normal Left Click selects only one object
     }
   });
+
+  // Open the object context menu with right-click.
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+
+    const id = pick(e);
+
+    // Preserve multiple selection when right-clicking a selected object.
+    if (id && !selectedIds.has(id)) {
+      set(id);
+    }
+
+    onRightClick(e.clientX, e.clientY);
+  });
+
   el.addEventListener('pointermove', (e) => {
     if (e.buttons || gizmo.dragging) return;
     // hand cursor over objects, normal cursor over the gizmo or empty space
@@ -295,7 +319,7 @@ export function set(id) {
  * The last selected object becomes the primary selection.
  */
 export function setMany(ids) {
-  const valid = [...new Set(ids)].filter((id) => objects.has(id));
+  const valid = groups.expand(ids).filter((id) => objects.has(id));
   const previous = getAll();
 
   // Skip if selection hasn't changed
@@ -337,19 +361,24 @@ export function setMany(ids) {
 }
 
 /**
- * Ctrl + Left Click adds or removes an object from selection.
+ * Ctrl + Left Click selects or deselects objects.
+ * If an object belongs to an existing group,
+ * the entire group is selected or deselected.
+ * This does NOT create a new group.
  */
 export function toggle(id) {
   if (!objects.has(id)) return;
 
   const ids = getAll();
+  const members = groups.membersFor(id).filter(objects.has);
 
-  if (selectedIds.has(id)) {
-    setMany(ids.filter((item) => item !== id));
+  if (members.every((member) => selectedIds.has(member))) {
+    setMany(ids.filter((item) => !members.includes(item)));
   } else {
-    setMany([...ids, id]);
+    setMany([...ids, ...members]);
   }
 }
+
 
 
 /** Switch the gizmo between move, rotate and scale (W / E / R). @param {GizmoMode} next */

@@ -7,6 +7,8 @@ import { TransformCmd } from '../commands/Transform.js';
 import { SetColor } from '../commands/SetColor.js';
 import { ClearAll } from '../commands/ClearAll.js';
 import { BatchCommand } from '../commands/Batch.js';
+import { GroupObjects, UngroupObjects } from '../commands/GroupObjects.js';
+import * as groups from '../scene/groups.js';
 import * as objects from '../scene/objects.js';
 import * as selection from '../scene/selection.js';
 import * as save from '../storage/save.js';
@@ -14,26 +16,69 @@ import { zoomBy, orbitBy } from '../scene/viewport.js';
 import { sameTransform } from '../types.js';
 
 
-/** Stores copied 3D objects in memory. */
-let objectClipboard = [];
+/** Stores copied objects and their group membership. */
+let objectClipboard = { objects: [], groups: [] };
 let pasteCount = 0;
 
+/** Checks whether copied objects are available to paste. */
+export const canPaste = () => objectClipboard.objects.length > 0;
+
+
 /**
- * Copies selected objects while preserving their properties.
- * Stores copies in memory for later pasting.
+ * Copies selected objects and their group membership.
+ * Pasted groups remain separate from the originals.
  */
 function copySelected() {
-  const ids = selection.getAll();
+  const ids = groups.expand(selection.getAll()).filter(objects.has);
 
   if (!ids.length) return false;
 
-  objectClipboard = ids
-    .filter(objects.has)
-    .map((id) => structuredClone(objects.toData(id)));
+  const copiedIds = ids.filter(objects.has);
+  const copiedSet = new Set(copiedIds);
+
+  objectClipboard = {
+    objects: copiedIds.map((id) =>
+      structuredClone(objects.toData(id))
+    ),
+
+    groups: groups.containing(copiedIds).filter((group) =>
+      group.members.every((member) => copiedSet.has(member))
+    )
+  };
 
   pasteCount = 0;
 
-  return objectClipboard.length > 0;
+  return canPaste();
+}
+
+
+/**
+ * Deletes objects and removes their group membership.
+ * Undo restores both the objects and their original groups.
+ */
+function deleteObjects(ids, source, label) {
+  const validIds = [...new Set(ids)].filter(objects.has);
+
+  if (!validIds.length) return;
+
+  const affectedGroups = groups.containing(validIds);
+  const commands = [];
+
+  if (affectedGroups.length) {
+    commands.push(new UngroupObjects(affectedGroups, source));
+  }
+
+  for (const id of validIds) {
+    commands.push(
+      new DeleteObject(objects.toData(id), source)
+    );
+  }
+
+  return history.execute(
+    commands.length === 1
+      ? commands[0]
+      : new BatchCommand(commands, label, source)
+  );
 }
 
 
@@ -46,80 +91,96 @@ function copySelected() {
  */
 export function dispatch(i, source) {
   switch (i.type) {
+
     case 'add': {
       const data = objects.newData(i.shape, i.color);
       history.execute(new AddObject(data, source));
       return selection.set(data.id);
     }
-    case 'delete':
-      if (!objects.has(i.id)) return;
-      return history.execute(new DeleteObject(objects.toData(i.id), source));
 
     
-    // Deletes all selected objects as one undoable action.
-    case 'deleteSelected': {
-      const ids = selection.getAll();
+    case 'delete': {
+      if (!objects.has(i.id)) return;
 
-      if (!ids.length) return;
+      const ids = groups.membersFor(i.id);
 
-      if (ids.length === 1) {
-        return dispatch({ type: 'delete', id: ids[0] }, source);
-      }
-
-      const commands = ids.map(
-        (id) => new DeleteObject(objects.toData(id), source)
-      );
-
-      return history.execute(
-        new BatchCommand(
-          commands,
-          `Delete ${ids.length} objects`,
-          source
-        )
+      return deleteObjects(
+        ids,
+        source,
+        `Delete ${ids.length} objects`
       );
     }
+
+  
+// Deletes all selected objects and groups as one undoable action.
+    case 'deleteSelected': {
+      const ids = groups.expand(selection.getAll());
+
+      return deleteObjects(
+        ids,
+        source,
+        `Delete ${ids.length} objects`
+      );
+    }
+
 
     // Copies selected objects without changing the workspace.
     case 'copy':
       return copySelected();
 
-    // Copies selected objects and removes them from the workspace.
+// Copies selected objects and removes them from the workspace.
     case 'cut': {
       if (!copySelected()) return;
 
-      const commands = objectClipboard.map(
-        (data) => new DeleteObject(data, source)
-      );
+      const ids = objectClipboard.objects.map((data) => data.id);
 
-      const label = commands.length === 1
-        ? `Cut ${objectClipboard[0].shape}`
-        : `Cut ${commands.length} objects`;
+      const label = ids.length === 1
+        ? `Cut ${objectClipboard.objects[0].shape}`
+        : `Cut ${ids.length} objects`;
 
-      return history.execute(
-        new BatchCommand(commands, label, source)
-      );
+      return deleteObjects(ids, source, label);
     }
 
+
     // Creates new objects using the copied data.
+    
     case 'paste': {
-      if (!objectClipboard.length) return;
+      if (!canPaste()) return;
 
       pasteCount += 1;
       const offset = 0.7 * pasteCount;
+      const idMap = new Map();
 
-      const pasted = objectClipboard.map((data) => ({
-        ...structuredClone(data),
-        id: objects.newData(data.shape, data.color).id,
-        position: [
-          data.position[0] + offset,
-          data.position[1],
-          data.position[2] + offset
-        ]
-      }));
+      const pasted = objectClipboard.objects.map((data) => {
+        const id = objects.newData(data.shape, data.color).id;
+        idMap.set(data.id, id);
 
+        return {
+          ...structuredClone(data),
+          id,
+          position: [
+            data.position[0] + offset,
+            data.position[1],
+            data.position[2] + offset
+          ]
+        };
+      });
+
+      /** @type {import('../types.js').Command[]} */
       const commands = pasted.map(
         (data) => new AddObject(data, source)
       );
+
+      // Recreate groups with new object IDs
+      for (const group of objectClipboard.groups) {
+        commands.push(
+          new GroupObjects(
+            groups.newId(),
+            group.members.map((member) => idMap.get(member)),
+            source
+          )
+        );
+      }
 
       const label = pasted.length === 1
         ? `Paste ${pasted[0].shape}`
@@ -133,6 +194,31 @@ export function dispatch(i, source) {
         pasted.map((data) => data.id)
       );
     }
+
+
+// Group selected objects into one group
+    case 'group': {
+      const ids = selection.getAll().filter(objects.has);
+
+      if (!groups.canGroup(ids)) return;
+
+      return history.execute(
+        new GroupObjects(groups.newId(), ids, source)
+      );
+    }
+
+    // Ungroup selected objects without deleting them
+    case 'ungroup': {
+      const selected = groups.containing(selection.getAll());
+
+      if (!selected.length) return;
+
+      return history.execute(
+        new UngroupObjects(selected, source)
+      );
+    }
+
+
     case 'transform':
       // skip "changes" that didn't move anything, so a plain click doesn't fill the history
       if (!objects.has(i.id) || sameTransform(i.before, i.after)) return;
@@ -167,16 +253,65 @@ export function dispatch(i, source) {
       );
     }
 
+    //change the color of all objects in a group with one action.
     case 'setColor': {
       if (!objects.has(i.id)) return;
-      const oldColor = objects.toData(i.id).color;
+
       const newColor = i.color.toLowerCase();
-      if (oldColor === newColor) return;
-      return history.execute(new SetColor(i.id, oldColor, newColor, source));
+
+      const changes = groups.membersFor(i.id)
+        .filter(objects.has)
+        .map((id) => ({
+          id,
+          oldColor: objects.toData(id).color
+        }))
+        .filter(({ oldColor }) => oldColor !== newColor);
+
+      if (!changes.length) return;
+
+      const commands = changes.map(({ id, oldColor }) =>
+        new SetColor(id, oldColor, newColor, source)
+      );
+
+      return history.execute(
+        commands.length === 1
+          ? commands[0]
+          : new BatchCommand(
+              commands,
+              `Change color of ${commands.length} objects`,
+              source
+            )
+      );
     }
-    case 'clear':
+
+   //This allows Clear Scene to remove both objects and groups while preserving the ability to undo.
+    case 'clear': {
       if (!objects.count()) return;
-      return history.execute(new ClearAll(objects.all(), source));
+
+      const allObjects = objects.all();
+
+      const affectedGroups = groups.containing(
+        allObjects.map((data) => data.id)
+      );
+
+      const clearCommand = new ClearAll(allObjects, source);
+
+      if (!affectedGroups.length) {
+        return history.execute(clearCommand);
+      }
+
+      return history.execute(
+        new BatchCommand(
+          [
+            new UngroupObjects(affectedGroups, source),
+            clearCommand
+          ],
+          'Clear scene',
+          source
+        )
+      );
+    }
+
     case 'select':
       return selection.set(i.id);
     case 'zoom': // camera, not the scene: no history

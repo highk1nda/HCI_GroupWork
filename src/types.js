@@ -28,6 +28,8 @@
  *   | { type: 'cut' }
  *   | { type: 'paste' }
  *   | { type: 'deleteSelected' }
+ *   | { type: 'group' }
+ *   | { type: 'ungroup' }
  *   | { type: 'transform', id: string, before: Transform, after: Transform }
  *   | { type: 'transformMany', mode: 'translate'|'rotate'|'scale', changes: {id: string, before: Transform, after: Transform}[] }
  *   | { type: 'setColor', id: string, color: string }
