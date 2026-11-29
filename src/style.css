@@ -1524,3 +1524,60 @@ button.source-option:hover:not(:disabled) {
 
   background: var(--border-soft, #555);
 }
+
+/* ---------- edit shape panel (edit mode) ---------- */
+
+.edit-panel {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 20;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+
+.edit-panel[hidden] {
+  display: none;
+}
+
+.edit-panel h2 {
+  margin: 0;
+}
+
+.edit-panel h2 span,
+.edit-hint,
+.edit-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.edit-hint {
+  margin: 0;
+}
+
+.edit-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.edit-line input[type='range'] {
+  flex: 1;
+}
+
+.edit-line.off {
+  opacity: 0.45;
+}
+
+/* same look as the active input-mode button */
+.edit-panel .row > button.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: #0d3f86;
+  font-weight: 600;
+}

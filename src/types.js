@@ -14,6 +14,17 @@
  * @property {Vec3} rotation     radians (Euler XYZ)
  * @property {Vec3} scale
  * @property {string} color      '#4f8cff'
+ * @property {MeshData} [mesh]   only on reshaped objects (edit mode); missing = the plain preset
+ */
+
+/** @typedef {'flat'|'auto'|'smooth'} Shading  edge style: sharp / sharp only at real corners / rounded */
+
+/**
+ * An edited shape: where every vertex of the shape's editable cage is (presets.editableBase),
+ * in the object's own space, as x, y, z, x, y, z ...
+ * @typedef {object} MeshData
+ * @property {number[] | Float32Array} positions
+ * @property {Shading} shading
  */
 
 /** @typedef {Pick<SceneObject, 'position'|'rotation'|'scale'>} Transform */
@@ -33,6 +44,7 @@
  *   | { type: 'transform', id: string, before: Transform, after: Transform }
  *   | { type: 'transformMany', mode: 'translate'|'rotate'|'scale', changes: {id: string, before: Transform, after: Transform}[] }
  *   | { type: 'setColor', id: string, color: string }
+ *   | { type: 'editMesh', id: string, before: MeshData | null, after: MeshData | null, label?: string }
  *   | { type: 'clear' }
  *   | { type: 'zoom', factor: number }
  *   | { type: 'orbit', degrees: number }

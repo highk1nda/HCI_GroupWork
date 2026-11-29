@@ -4,6 +4,7 @@ import * as selection from '../scene/selection.js';
 import { history } from '../commands/history.js';
 import { toast } from '../ui/statusBar.js';
 import { SHAPES } from '../types.js';
+import { isMeshData } from '../scene/meshMath.js';
 
 // Saving and loading: autosave in the browser, download / upload of scene.json, New scene.
 // Save the scene, not the history: the format stays tiny and stable.
@@ -134,7 +135,8 @@ function validate(data) {
       isVec3(o.position) &&
       isVec3(o.rotation) &&
       isVec3(o.scale) &&
-      /^#[0-9a-f]{6}$/i.test(o.color);
+      /^#[0-9a-f]{6}$/i.test(o.color) &&
+      (o.mesh === undefined || isMeshData(o.mesh)); // reshaped objects also carry their points
 
     if (!ok) {
       throw new Error(`object ${n + 1} is invalid`);
@@ -148,7 +150,8 @@ function validate(data) {
       position: o.position,
       rotation: o.rotation,
       scale: o.scale,
-      color: o.color.toLowerCase()
+      color: o.color.toLowerCase(),
+      ...(o.mesh && { mesh: { positions: o.mesh.positions, shading: o.mesh.shading } })
     };
   });
 
