@@ -14,6 +14,30 @@ export const DEFAULT_SETTINGS = {
   holdMs: 600, // how long a pose must be held before it fires
   cooldownMs: 1500, // pause after a gesture fired
   continuous: true, // zoom / orbit keep following the hand while the motion goes on
+  minCutoff: 1.2, // One Euro base cutoff: lower values smooth more
+  beta: 0.12, // One Euro speed coefficient: higher values follow fast movement sooner
+  dCutoff: 1.0, // derivative cutoff used to estimate landmark velocity
+  confidenceEnter: 0.75, // accept a hand when handedness confidence reaches this level
+  confidenceExit: 0.55, // keep it only while confidence stays above this lower level
+  confidenceFrames: 2, // consecutive frames needed to enter or exit confidence
+  dropoutFrames: 3, // missing/low-confidence frames tolerated before hand lost
+  stillEnterFrames: 2, // consecutive still frames needed to enter the still state
+  movingEnterFrames: 2, // consecutive moving frames needed to enter the moving state
+  poseEnterThreshold: 0.35, // stricter pose match needed to enter a candidate
+  poseExitThreshold: 0.45, // looser match tolerated while a pose remains active
+  poseEnterFrames: 2, // consecutive matching frames needed before pose state changes
+  poseExitFrames: 3, // consecutive misses needed before pose state changes
+  pinchEnter: 0.20, // enter pinch below this thumb-index distance / palm size
+  pinchExit: 0.30, // exit pinch above this hysteresis threshold
+  twoHandPinchExit: 0.45, // wider tolerance for recognizing a bilateral pinch
+  fingerExtended: 0.75, // tip-to-MCP ratio for an extended finger
+  fingerCurled: 0.55, // tip-to-MCP ratio for a curled finger
+  fingerStraightAngle: 145, // PIP angle for an extended finger
+  fingerCurlAngle: 105, // PIP angle for a curled finger
+  semanticFrames: 2, // consecutive semantic-pose frames before activation
+  swapHandedness: true, // camera input is commonly unmirrored; map MediaPipe selfie labels back
+  movePerScreen: 40, // object movement in world units for a full screen sweep
+  orbitPerScreen: 720, // camera degrees for a full screen sweep
 };
 
 let data = emptyData();
@@ -171,6 +195,34 @@ export function parseGestures(text) {
     holdMs: num(s.holdMs, 0, 5000, DEFAULT_SETTINGS.holdMs),
     cooldownMs: num(s.cooldownMs, 0, 10000, DEFAULT_SETTINGS.cooldownMs),
     continuous: typeof s.continuous === 'boolean' ? s.continuous : DEFAULT_SETTINGS.continuous,
+    minCutoff: num(s.minCutoff, 0.1, 10, DEFAULT_SETTINGS.minCutoff),
+    beta: num(s.beta, 0, 1, DEFAULT_SETTINGS.beta),
+    dCutoff: num(s.dCutoff, 0.1, 10, DEFAULT_SETTINGS.dCutoff),
+    confidenceEnter: num(s.confidenceEnter, 0.1, 1, DEFAULT_SETTINGS.confidenceEnter),
+    confidenceExit: num(s.confidenceExit, 0.1, 1, DEFAULT_SETTINGS.confidenceExit),
+    confidenceFrames: num(s.confidenceFrames, 1, 10, DEFAULT_SETTINGS.confidenceFrames),
+    dropoutFrames: num(s.dropoutFrames, 0, 10, DEFAULT_SETTINGS.dropoutFrames),
+    stillEnterFrames: num(s.stillEnterFrames, 1, 10, DEFAULT_SETTINGS.stillEnterFrames),
+    movingEnterFrames: num(s.movingEnterFrames, 1, 10, DEFAULT_SETTINGS.movingEnterFrames),
+    poseEnterThreshold: num(s.poseEnterThreshold, 0.05, 2, DEFAULT_SETTINGS.poseEnterThreshold),
+    poseExitThreshold: num(s.poseExitThreshold, 0.05, 2, DEFAULT_SETTINGS.poseExitThreshold),
+    poseEnterFrames: num(s.poseEnterFrames, 1, 10, DEFAULT_SETTINGS.poseEnterFrames),
+    poseExitFrames: num(s.poseExitFrames, 1, 10, DEFAULT_SETTINGS.poseExitFrames),
+    pinchEnter: num(s.pinchEnter, 0.05, 1, DEFAULT_SETTINGS.pinchEnter),
+    pinchExit: num(s.pinchExit, 0.05, 1.5, DEFAULT_SETTINGS.pinchExit),
+    twoHandPinchExit: num(s.twoHandPinchExit, 0.05, 1.5, DEFAULT_SETTINGS.twoHandPinchExit),
+    fingerExtended: num(s.fingerExtended, 0.2, 2, DEFAULT_SETTINGS.fingerExtended),
+    fingerCurled: num(s.fingerCurled, 0.2, 2, DEFAULT_SETTINGS.fingerCurled),
+    fingerStraightAngle: num(s.fingerStraightAngle, 90, 180, DEFAULT_SETTINGS.fingerStraightAngle),
+    fingerCurlAngle: num(s.fingerCurlAngle, 20, 170, DEFAULT_SETTINGS.fingerCurlAngle),
+    semanticFrames: num(s.semanticFrames, 1, 10, DEFAULT_SETTINGS.semanticFrames),
+    swapHandedness: typeof s.swapHandedness === 'boolean' ? s.swapHandedness : DEFAULT_SETTINGS.swapHandedness,
+    movePerScreen: [5, 12, 18, 28].includes(s.movePerScreen)
+      ? DEFAULT_SETTINGS.movePerScreen
+      : num(s.movePerScreen, 0.1, 60, DEFAULT_SETTINGS.movePerScreen),
+    orbitPerScreen: s.orbitPerScreen === 240
+      ? DEFAULT_SETTINGS.orbitPerScreen
+      : num(s.orbitPerScreen, 30, 1440, DEFAULT_SETTINGS.orbitPerScreen),
   };
 
   const isNums = (a, len) => Array.isArray(a) && (len == null || a.length === len) && a.every(Number.isFinite);

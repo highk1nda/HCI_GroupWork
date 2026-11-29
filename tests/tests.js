@@ -1,10 +1,10 @@
 // Tiny in-browser test runner (stands in for Vitest until the project has a Node toolchain).
 import { History } from '../src/commands/history.js';
 import { parse } from '../src/input/parser.js';
-import { poseFeatures, poseDistance, handSpeed, handSpread } from '../src/input/gestures/features.js';
+import { poseFeatures, poseDistance, handSpeed, handSpread, OneEuroFilter, HandLandmarkSmoother, classifyHandPose, classifyHands, mapHandednessLabel, movedTransform, scaledTransform, orbitSwipeDegrees, palmCenter } from '../src/input/gestures/features.js';
 import { parseGestures, emptyData } from '../src/input/gestures/store.js';
 import { checkPose } from '../src/input/gestures/recorder.js';
-import { distancesPerShape, pickBest, nearestOtherShape, HoldTrigger } from '../src/input/gestures/poseMatcher.js';
+import { distancesPerShape, pickBest, nearestOtherShape, HoldTrigger, FrameDebouncer } from '../src/input/gestures/poseMatcher.js';
 import { dtw, resample, autoTrim, buildTemplate, MotionWatcher, TEMPLATE_LEN } from '../src/input/gestures/motionMatcher.js';
 import { describeScene, colorWord, MAX_LISTED } from '../src/ai/sceneContext.js';
 import { parseReply, validateActions, UnreadableReply } from '../src/ai/validate.js';
@@ -218,6 +218,197 @@ test('handSpeed and handSpread', () => {
   assert(handSpeed(a, b, 100) > 5, 'moving hands are fast');
   eq(handSpeed(a, a, 100), 0);
   assert(handSpread(twoHands(0, 0, 0.1, 0.4)) > handSpread(twoHands()), 'farther apart = bigger spread');
+});
+
+test('FrameDebouncer: enter and exit require consecutive frames', () => {
+  const debouncer = new FrameDebouncer({ enterFrames: 2, exitFrames: 3 });
+  eq(debouncer.update('cube'), null);
+  eq(debouncer.update('cube'), 'cube');
+  eq(debouncer.update(null), 'cube');
+  eq(debouncer.update(null), 'cube');
+  eq(debouncer.update(null), null);
+});
+
+test('FrameDebouncer: a changed candidate changes only after debounce', () => {
+  const debouncer = new FrameDebouncer({ enterFrames: 2, exitFrames: 2 });
+  debouncer.update('cube');
+  eq(debouncer.update('cube'), 'cube');
+  eq(debouncer.update('sphere'), 'cube');
+  eq(debouncer.update('sphere'), 'sphere');
+});
+
+test('One Euro filter: steady jitter is reduced', () => {
+  const filter = new OneEuroFilter({ minCutoff: 0.5, beta: 0.05 });
+  let rawError = 0;
+  let filteredError = 0;
+  let filtered = 0;
+  for (let i = 0; i < 60; i++) {
+    const raw = (i % 2 ? 0.08 : -0.08);
+    filtered = filter.filter(raw, i * 16.667);
+    rawError += Math.abs(raw);
+    filteredError += Math.abs(filtered);
+  }
+  assert(filteredError < rawError * 0.5, 'filtered signal should have much less jitter');
+});
+
+test('One Euro filter: movement step responds quickly', () => {
+  const filter = new OneEuroFilter({ minCutoff: 1.2, beta: 0.35 });
+  filter.filter(0, 0);
+  let value = 0;
+  for (let i = 1; i <= 12; i++) value = filter.filter(1, i * 16.667);
+  assert(value > 0.8, 'a fast step should be mostly followed within 200 ms');
+});
+
+test('hand landmark smoother: each hand and reset stay independent', () => {
+  const smoother = new HandLandmarkSmoother({ minCutoff: 1.2, beta: 0.12, dCutoff: 1 });
+  const first = smoother.filter([makeHand('Left', 0.5, 0.5)], 0);
+  const second = smoother.filter([makeHand('Left', 0.55, 0.5)], 16);
+  assert(second[0].points.length === 21);
+  assert(first[0].points[0].x !== second[0].points[0].x);
+  smoother.reset();
+  const reset = smoother.filter([makeHand('Left', 0.5, 0.5)], 32);
+  eq(reset[0].points[0].x, 0.5);
+});
+
+function semanticHand(kind) {
+  const points = Array.from({ length: 21 }, () => ({ x: 0, y: 0 }));
+  points[0] = { x: 0, y: 0 };
+  points[2] = { x: 0.5, y: 0.5 };
+  points[5] = { x: 0, y: 1 };
+  points[9] = { x: 0, y: 1 };
+  points[13] = { x: 0.4, y: 1 };
+  points[17] = { x: -0.4, y: 1 };
+  const fingers = [[8, 5], [12, 9], [16, 13], [20, 17]];
+  const pips = { 8: 6, 12: 10, 16: 14, 20: 18 };
+  for (const [tip, mcp] of fingers) {
+    const extended = kind === 'open' || (kind === 'pinch' && tip === 8) || (kind === 'pointing' && tip === 8);
+    points[pips[tip]] = extended
+      ? { x: points[mcp].x, y: 1.2 }
+        : { x: points[mcp].x, y: 1.05 };
+    points[tip] = extended
+      ? { x: points[mcp].x, y: 2 }
+        : { x: points[mcp].x, y: 1.25 };
+  }
+  if (kind === 'pinch') points[5] = { x: 0.7, y: 1.1 };
+  points[4] = kind === 'pinch' ? { x: 0.1, y: 1.1 } : { x: 0.5, y: 1 };
+  points[8] = kind === 'pinch' ? { x: 0.05, y: 1.1 } : points[8];
+  return { label: 'Right', points };
+}
+
+test('semantic poses: pinch, open, fist, and pointing use normalized landmarks', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const pinch = classifyHandPose(semanticHand('pinch'), settings);
+  const open = classifyHandPose(semanticHand('open'), settings);
+  const fist = classifyHandPose(semanticHand('fist'), settings);
+  const pointing = classifyHandPose(semanticHand('pointing'), settings);
+  assert(pinch.pinch && pinch.pinchDistance < 0.3, 'thumb-index pinch should activate');
+  assert(open.open, 'flat open hand should activate');
+  assert(fist.fist, 'closed fingers should activate');
+  assert(pointing.pointing, 'index-only pointing should activate');
+});
+
+test('semantic poses: two-hand pinch requires both hands', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('pinch'), label: 'Left' };
+  const right = semanticHand('pinch');
+  assert(classifyHands([left, right], settings).twoHandPinch);
+  assert(!classifyHands([left, semanticHand('open')], settings).twoHandPinch);
+});
+
+test('semantic poses: two-hand pinch accepts slightly wider finger spacing', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, twoHandPinchExit: 0.45, pinchIndexMin: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('pinch'), label: 'Left' };
+  const right = { ...semanticHand('pinch'), label: 'Right' };
+  left.points[4] = { x: 0.1, y: 1.35 };
+  right.points[4] = { x: 0.1, y: 1.35 };
+  assert(classifyHands([left, right], settings).twoHandPinch);
+});
+
+test('semantic poses: rotating a fist in the image keeps fist classification', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const hand = semanticHand('fist');
+  const rotated = {
+    ...hand,
+    points: hand.points.map((point) => ({ x: -point.y, y: point.x, z: point.z })),
+  };
+  assert(classifyHandPose(hand, settings).fist);
+  assert(classifyHandPose(rotated, settings).fist);
+  assert(!classifyHandPose(rotated, settings).pinch);
+});
+
+test('semantic poses: different one-hand signals are marked mixed', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('pointing'), label: 'Left' };
+  const right = { ...semanticHand('fist'), label: 'Right' };
+  const result = classifyHands([left, right], settings);
+  assert(result.mixed, 'conflicting patterns should not become one gesture');
+  assert(result.conflict?.type === 'mixed');
+});
+
+test('semantic poses: fist plus open is the dedicated orbit-swipe combo', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('fist'), label: 'Left' };
+  const right = { ...semanticHand('open'), label: 'Right' };
+  const result = classifyHands([left, right], settings);
+  assert(result.orbitSwipe);
+  assert(result.mixed);
+});
+
+test('semantic poses: open is never classified as fist', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const open = classifyHandPose(semanticHand('open'), settings);
+  assert(open.open && !open.fist && open.pattern === 'open');
+});
+
+test('semantic poses: open/fist pair is visibly mixed', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('open'), label: 'Left' };
+  const right = { ...semanticHand('fist'), label: 'Right' };
+  const result = classifyHands([left, right], settings);
+  assert(result.mixed);
+  assert(result.conflict.message.includes('open'));
+  assert(result.conflict.message.includes('fist'));
+});
+
+test('semantic poses: left/right labels are included in mixed messages', () => {
+  const settings = { pinchEnter: 0.2, pinchExit: 0.3, fingerExtended: 0.75, fingerCurled: 0.55 };
+  const left = { ...semanticHand('open'), label: 'Left' };
+  const right = { ...semanticHand('fist'), label: 'Right' };
+  const message = classifyHands([left, right], settings).conflict.message;
+  assert(message.startsWith('Left:'));
+  assert(message.includes('/ Right:'));
+});
+
+test('handedness mapping: camera label swap is explicit and reversible', () => {
+  eq(mapHandednessLabel('Left', true), 'Right');
+  eq(mapHandednessLabel('Right', true), 'Left');
+  eq(mapHandednessLabel('Left', false), 'Left');
+  eq(mapHandednessLabel('Right', false), 'Right');
+});
+
+test('gesture transform helpers: pinch movement is relative and scale is bounded', () => {
+  const before = { position: [1, 2, 3], rotation: [0, 0, 0], scale: [1, 1, 1] };
+  const moved = movedTransform(before, { x: 0.4, y: 0.5 }, { x: 0.5, y: 0.3 }, 5);
+  eq(moved.position, [1.5, 2, 2]);
+  eq(before.position, [1, 2, 3]);
+  eq(scaledTransform(before, 2).scale, [2, 2, 2]);
+  eq(scaledTransform(before, 100).scale, [5, 5, 5]);
+});
+
+test('open-palm swipe direction: right-to-left orbits to the right', () => {
+  assert(orbitSwipeDegrees(0.7, 0.3, 240) > 0);
+  assert(orbitSwipeDegrees(0.3, 0.7, 240) < 0);
+});
+
+test('palmCenter tracks the open hand independently of wrist position', () => {
+  const points = Array.from({ length: 21 }, () => ({ x: 0, y: 0 }));
+  points[0] = { x: 0.2, y: 0.5 };
+  points[5] = { x: 0.4, y: 0.4 };
+  points[9] = { x: 0.5, y: 0.4 };
+  points[13] = { x: 0.6, y: 0.4 };
+  points[17] = { x: 0.7, y: 0.4 };
+  const center = palmCenter({ points });
+  assert(near(center.x, 0.48) && near(center.y, 0.42));
 });
 
 test('store: export/import round-trips the same data', () => {

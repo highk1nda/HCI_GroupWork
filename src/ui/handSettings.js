@@ -201,6 +201,8 @@ function renderMain() {
       <h3>General</h3>
       <label class="hs-switch"><input type="checkbox" data-set="enabled" ${s.enabled ? 'checked' : ''} /> Gesture recognition
         <small>${store.hasAnyGesture() ? 'Turn off so nothing spawns by accident during a demo' : 'Starts working once a gesture is recorded'}</small></label>
+      <label class="hs-switch"><input type="checkbox" data-set="swapHandedness" ${s.swapHandedness ? 'checked' : ''} /> Swap MediaPipe left/right labels
+        <small>Toggle this if live Left/Right labels do not match your hands. Updates immediately.</small></label>
       <label class="hs-switch"><input type="checkbox" data-set="continuous" ${s.continuous ? 'checked' : ''} /> Continuous camera control
         <small>After a zoom or orbit is recognized, the camera keeps following your hands until they rest or drop. Off = one fixed step per gesture.</small></label>
       <label class="hs-slider">Sensitivity <output data-out="threshold">${s.threshold.toFixed(2)}</output>
@@ -210,6 +212,59 @@ function renderMain() {
         <input type="range" data-set="holdMs" min="200" max="1500" step="100" value="${s.holdMs}" /></label>
       <label class="hs-slider">Pause after a gesture <output data-out="cooldownMs">${(s.cooldownMs / 1000).toFixed(1)} s</output>
         <input type="range" data-set="cooldownMs" min="500" max="3000" step="100" value="${s.cooldownMs}" /></label>
+      <label class="hs-slider">Landmark smoothing <output data-out="minCutoff">${s.minCutoff.toFixed(2)}</output>
+        <input type="range" data-set="minCutoff" min="0.1" max="5" step="0.1" value="${s.minCutoff}" />
+        <small>Lower = steadier at rest, but slower to respond.</small></label>
+      <label class="hs-slider">Fast-movement response <output data-out="beta">${s.beta.toFixed(2)}</output>
+        <input type="range" data-set="beta" min="0" max="1" step="0.01" value="${s.beta}" />
+        <small>Higher = faster landmark response while moving.</small></label>
+      <label class="hs-slider">Speed estimation <output data-out="dCutoff">${s.dCutoff.toFixed(2)}</output>
+        <input type="range" data-set="dCutoff" min="0.1" max="5" step="0.1" value="${s.dCutoff}" /></label>
+      <label class="hs-slider">Hand confidence enter <output data-out="confidenceEnter">${s.confidenceEnter.toFixed(2)}</output>
+        <input type="range" data-set="confidenceEnter" min="0.1" max="1" step="0.05" value="${s.confidenceEnter}" /></label>
+      <label class="hs-slider">Hand confidence exit <output data-out="confidenceExit">${s.confidenceExit.toFixed(2)}</output>
+        <input type="range" data-set="confidenceExit" min="0.1" max="1" step="0.05" value="${s.confidenceExit}" /></label>
+      <label class="hs-slider">Confidence frames <output data-out="confidenceFrames">${s.confidenceFrames}</output>
+        <input type="range" data-set="confidenceFrames" min="1" max="10" step="1" value="${s.confidenceFrames}" /></label>
+      <label class="hs-slider">Hand-lost grace <output data-out="dropoutFrames">${s.dropoutFrames}</output>
+        <input type="range" data-set="dropoutFrames" min="0" max="10" step="1" value="${s.dropoutFrames}" />
+        <small>Frames tolerated before a detected hand is treated as lost.</small></label>
+      <label class="hs-slider">Still-state frames <output data-out="stillEnterFrames">${s.stillEnterFrames}</output>
+        <input type="range" data-set="stillEnterFrames" min="1" max="10" step="1" value="${s.stillEnterFrames}" /></label>
+      <label class="hs-slider">Moving-state frames <output data-out="movingEnterFrames">${s.movingEnterFrames}</output>
+        <input type="range" data-set="movingEnterFrames" min="1" max="10" step="1" value="${s.movingEnterFrames}" /></label>
+      <label class="hs-slider">Pose enter distance <output data-out="poseEnterThreshold">${s.poseEnterThreshold.toFixed(2)}</output>
+        <input type="range" data-set="poseEnterThreshold" min="0.05" max="1" step="0.01" value="${s.poseEnterThreshold}" /></label>
+      <label class="hs-slider">Pose exit distance <output data-out="poseExitThreshold">${s.poseExitThreshold.toFixed(2)}</output>
+        <input type="range" data-set="poseExitThreshold" min="0.05" max="1.5" step="0.01" value="${s.poseExitThreshold}" /></label>
+      <label class="hs-slider">Pose enter frames <output data-out="poseEnterFrames">${s.poseEnterFrames}</output>
+        <input type="range" data-set="poseEnterFrames" min="1" max="10" step="1" value="${s.poseEnterFrames}" /></label>
+      <label class="hs-slider">Pose exit frames <output data-out="poseExitFrames">${s.poseExitFrames}</output>
+        <input type="range" data-set="poseExitFrames" min="1" max="10" step="1" value="${s.poseExitFrames}" /></label>
+      <label class="hs-slider">Pinch enter distance <output data-out="pinchEnter">${s.pinchEnter.toFixed(2)}</output>
+        <input type="range" data-set="pinchEnter" min="0.05" max="0.7" step="0.01" value="${s.pinchEnter}" /></label>
+      <label class="hs-slider">Pinch exit distance <output data-out="pinchExit">${s.pinchExit.toFixed(2)}</output>
+        <input type="range" data-set="pinchExit" min="0.05" max="1" step="0.01" value="${s.pinchExit}" /></label>
+      <label class="hs-slider">Two-hand pinch tolerance <output data-out="twoHandPinchExit">${s.twoHandPinchExit.toFixed(2)}</output>
+        <input type="range" data-set="twoHandPinchExit" min="0.1" max="1" step="0.01" value="${s.twoHandPinchExit}" /></label>
+      <label class="hs-slider">Pinch index extension <output data-out="pinchIndexMin">${s.pinchIndexMin.toFixed(2)}</output>
+        <input type="range" data-set="pinchIndexMin" min="0.05" max="0.8" step="0.01" value="${s.pinchIndexMin}" />
+        <small>Lower values accept a more bent index finger during two-hand pinching.</small></label>
+      <label class="hs-slider">Finger extended ratio <output data-out="fingerExtended">${s.fingerExtended.toFixed(2)}</output>
+        <input type="range" data-set="fingerExtended" min="0.2" max="2" step="0.05" value="${s.fingerExtended}" /></label>
+      <label class="hs-slider">Finger curled ratio <output data-out="fingerCurled">${s.fingerCurled.toFixed(2)}</output>
+        <input type="range" data-set="fingerCurled" min="0.2" max="2" step="0.05" value="${s.fingerCurled}" /></label>
+      <label class="hs-slider">Finger straight angle <output data-out="fingerStraightAngle">${s.fingerStraightAngle.toFixed(0)}°</output>
+        <input type="range" data-set="fingerStraightAngle" min="90" max="180" step="5" value="${s.fingerStraightAngle}" /></label>
+      <label class="hs-slider">Finger curl angle <output data-out="fingerCurlAngle">${s.fingerCurlAngle.toFixed(0)}°</output>
+        <input type="range" data-set="fingerCurlAngle" min="20" max="170" step="5" value="${s.fingerCurlAngle}" /></label>
+      <label class="hs-slider">Semantic debounce <output data-out="semanticFrames">${s.semanticFrames}</output>
+        <input type="range" data-set="semanticFrames" min="1" max="10" step="1" value="${s.semanticFrames}" /></label>
+      <label class="hs-slider">Pinch movement sensitivity <output data-out="movePerScreen">${s.movePerScreen.toFixed(1)}</output>
+        <input type="range" data-set="movePerScreen" min="0.5" max="60" step="0.5" value="${s.movePerScreen}" />
+        <small>World units for a full screen sweep; higher values move the object farther.</small></label>
+      <label class="hs-slider">Fist + open-palm swipe orbit sensitivity <output data-out="orbitPerScreen">${s.orbitPerScreen.toFixed(0)}°</output>
+        <input type="range" data-set="orbitPerScreen" min="60" max="1440" step="10" value="${s.orbitPerScreen}" /></label>
     </section>
     <footer class="hs-foot">
       <button type="button" data-foot="export">Export JSON</button>
@@ -277,7 +332,32 @@ function renderMain() {
     input.addEventListener('input', () => {
       if (input.type === 'checkbox') return store.updateSettings({ [key]: input.checked });
       const value = Number(input.value);
-      out.textContent = key === 'threshold' ? value.toFixed(2) : `${(value / 1000).toFixed(1)} s`;
+      out.textContent =
+        key === 'threshold' ||
+        key === 'minCutoff' ||
+        key === 'beta' ||
+        key === 'dCutoff' ||
+        key === 'confidenceEnter' ||
+        key === 'confidenceExit' ||
+        key === 'poseEnterThreshold' ||
+        key === 'poseExitThreshold' ||
+        key === 'pinchEnter' ||
+        key === 'pinchExit' ||
+        key === 'twoHandPinchExit' ||
+        key === 'fingerExtended' ||
+        key === 'fingerCurled'
+          ? value.toFixed(2)
+          : key === 'pinchIndexMin'
+            ? value.toFixed(2)
+          : key === 'movePerScreen'
+            ? value.toFixed(1)
+            : key === 'orbitPerScreen'
+              ? `${value.toFixed(0)}°`
+          : ['fingerStraightAngle', 'fingerCurlAngle'].includes(key)
+            ? `${value.toFixed(0)}°`
+          : ['holdMs', 'cooldownMs'].includes(key)
+            ? `${(value / 1000).toFixed(1)} s`
+            : String(value);
     });
     // sliders save when released, so the panel doesn't re-render mid-drag
     input.addEventListener('change', () => {
@@ -306,8 +386,8 @@ function showTestResult(u) {
   const line = ui.panel.querySelector('.hs-test-live');
   if (line) {
     line.textContent = u.hands.length
-      ? `${u.hands.length} hand${u.hands.length > 1 ? 's' : ''} · ${u.follow ? 'following' : u.still ? 'still: checking poses' : 'moving: checking motions'} · speed ${u.speed.toFixed(1)} palm/s`
-      : 'No hands in view';
+      ? `${u.hands.length} hand${u.hands.length > 1 ? 's' : ''} · confidence ${(u.confidence * 100).toFixed(0)}% · ${u.semantic?.hands.map((h) => `${h.sourceLabel ?? '?'}→${h.label}: ${h.pattern} (fist ${h.fistScore.toFixed(2)}, open ${h.openScore.toFixed(2)}, pinch ${h.pinchDistance.toFixed(2)})`).join(' · ') || u.semantic?.key || 'neutral'} · ${u.control || (u.follow ? 'following' : u.still ? 'still: checking poses' : 'moving: checking motions')} · speed ${u.speed.toFixed(1)} palm/s`
+      : `No hands in view · confidence ${(u.confidence * 100).toFixed(0)}% · lost ${u.lostFrames ?? 0}`;
   }
   const pose = u.pose;
   for (const row of ui.panel.querySelectorAll('#hs-shapes .hs-row')) {
