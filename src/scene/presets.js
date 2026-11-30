@@ -1,6 +1,7 @@
 // The shape "recipes": how each shape is built in Three.js, its material,
 // and the little preview pictures used on buttons.
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SHAPES } from '../types.js';
 
 /** Geometries are shared between meshes (materials are not), so build each shape once. */
@@ -49,6 +50,51 @@ export function geometryFor(shape) {
     cache.set(shape, geometry);
   }
   return cache.get(shape);
+}
+
+/** Editable versions of the shapes, built once (see editableBase). */
+const editableCache = new Map();
+
+/**
+ * The shape as an editable "cage": same size as the preset, but
+ *  - with more rows of vertices (segments), so it can bend instead of only stretching, and
+ *  - with corners welded. A plain BoxGeometry is 6 separate sheets (24 corners, not 8),
+ *    so dragging one corner would tear a face off. mergeVertices joins points at the same spot.
+ * Built the same way every time, so saved vertex lists always line up with it.
+ * Returns a fresh copy the caller owns.
+ * @param {import('../types.js').Shape} shape
+ * @returns {THREE.BufferGeometry}
+ */
+export function editableBase(shape) {
+  if (!editableCache.has(shape)) {
+    let g;
+    switch (shape) {
+      case 'cube':
+        g = new THREE.BoxGeometry(1, 1, 1, 4, 4, 4);
+        break;
+      case 'sphere':
+        g = new THREE.SphereGeometry(0.5, 32, 16);
+        break;
+      case 'cone':
+        g = new THREE.ConeGeometry(0.5, 1, 32, 4);
+        break;
+      case 'cylinder':
+        g = new THREE.CylinderGeometry(0.5, 0.5, 1, 32, 4);
+        break;
+      case 'rod':
+        g = new THREE.CylinderGeometry(0.08, 0.08, 1.5, 16, 4);
+        break;
+      default:
+        g = geometryFor(shape).clone(); // heart: already detailed enough
+    }
+    // normals and texture coordinates differ per face, which stops corners from welding: drop them
+    g.deleteAttribute('normal');
+    g.deleteAttribute('uv');
+    const welded = mergeVertices(g, 1e-4);
+    g.dispose();
+    editableCache.set(shape, welded);
+  }
+  return editableCache.get(shape).clone();
 }
 
 /** Height to lift a new object by so it sits on the grid. */

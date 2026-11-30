@@ -9,6 +9,7 @@ import { dtw, resample, autoTrim, buildTemplate, MotionWatcher, TEMPLATE_LEN } f
 import { describeScene, colorWord, MAX_LISTED } from '../src/ai/sceneContext.js';
 import { parseReply, validateActions, UnreadableReply } from '../src/ai/validate.js';
 import { buildMessages, REPLY_SCHEMA, SYSTEM_PROMPT } from '../src/ai/prompt.js';
+import { falloff, edgePairs, sameMeshData, isMeshData } from '../src/scene/meshMath.js';
 
 const results = [];
 // run one test and record pass / fail (a thrown error = fail)
@@ -717,6 +718,45 @@ test('validateActions: count clamped to 1-10, at most 10 objects per request', (
   eq(r.actions.map((a) => a.count), [6, 4]);
   assert(r.capped, 'capped');
   eq(validateActions(undefined).actions, []);
+});
+
+// ---------- mesh editing (meshMath) ----------
+
+test('falloff: 1 at the dragged point, 0 at and past the radius, smooth in between', () => {
+  eq([falloff(0, 1), falloff(1, 1), falloff(2, 1), falloff(0.5, 0)], [1, 0, 0, 0]);
+  assert(near(falloff(0.5, 1), 0.5), 'halfway = 0.5');
+  assert(falloff(0.25, 1) > falloff(0.5, 1) && falloff(0.5, 1) > falloff(0.75, 1), 'shrinks with distance');
+});
+
+test('edgePairs: two triangles sharing an edge give 5 edges, not 6', () => {
+  const pairs = edgePairs([0, 1, 2, 2, 1, 3]);
+  eq(pairs.length / 2, 5);
+  const keys = new Set();
+  for (let i = 0; i < pairs.length; i += 2) keys.add(`${pairs[i]}-${pairs[i + 1]}`);
+  assert(keys.has('1-2') && keys.size === 5, 'shared edge listed once');
+});
+
+test('sameMeshData: null = preset, compares shading and points', () => {
+  const a = { positions: [0, 0, 0, 1, 1, 1], shading: 'auto' };
+  assert(sameMeshData(null, undefined), 'both preset');
+  assert(!sameMeshData(null, a), 'preset vs edited');
+  assert(sameMeshData(a, { positions: Float32Array.from(a.positions), shading: 'auto' }), 'array vs Float32Array');
+  assert(!sameMeshData(a, { ...a, shading: 'smooth' }), 'shading differs');
+  assert(!sameMeshData(a, { ...a, positions: [0, 0, 0, 1, 1, 1.01] }), 'a point moved');
+});
+
+test('isMeshData: accepts saved shapes, rejects broken ones', () => {
+  assert(isMeshData({ positions: [0, 1, 2], shading: 'flat' }));
+  assert(!isMeshData({ positions: [0, 1], shading: 'flat' }), 'not x,y,z triples');
+  assert(!isMeshData({ positions: [0, 1, NaN], shading: 'flat' }), 'NaN');
+  assert(!isMeshData({ positions: [0, 1, 2], shading: 'shiny' }), 'unknown shading');
+  assert(!isMeshData(null));
+});
+
+test('describeScene marks reshaped objects with one word, not their points', () => {
+  const o = obj('cube-1', 'cube', '#e53935', [0, 0.5, 0], [1, 1, 1]);
+  const line = describeScene([{ ...o, mesh: { positions: [0, 0, 0], shading: 'auto' } }], null).split('\n')[1];
+  assert(line.startsWith('- cube-1: cube (reshaped), red'), line);
 });
 
 // ---------- report ----------

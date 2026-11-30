@@ -8,6 +8,7 @@
 import * as selection from '../scene/selection.js';
 import * as groups from '../scene/groups.js';
 import { dispatch, canPaste } from '../intents/dispatcher.js';
+import * as editMode from '../scene/editMode.js';
 
 export function initContextMenu() {
   const workspace = document.getElementById('workspace');
@@ -30,6 +31,7 @@ export function initContextMenu() {
 
       button.disabled =
         action === 'rename' ||
+        (action === 'editShape' && selected.length !== 1) ||
         ((action === 'copy' || action === 'cut') && !hasSelection) ||
         (action === 'paste' && !canPaste()) ||
         (action === 'group' && !groups.canGroup(selected)) ||
@@ -84,6 +86,9 @@ export function initContextMenu() {
 
     // Rename will be implemented later
     if (action === 'rename') return;
+
+    // Edit mode is a view state (like selection), not a scene change, so it skips the dispatcher
+    if (action === 'editShape') return editMode.enter(selection.get());
 
     dispatch({ type: action }, 'mouse');
   });

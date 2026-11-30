@@ -23,6 +23,9 @@ const highlights = new Map(); // Stores orange highlight boxes
 /** @type {import('../types.js').Transform | null} */
 let dragBefore = null;
 
+/** True while edit mode owns the mouse: no object picking, no object gizmo. */
+let paused = false;
+
 /** Shared transformation point for multiple selected objects. */
 /** @type {THREE.Object3D} */
 let groupPivot;
@@ -100,6 +103,15 @@ const emit = () => listeners.forEach((fn) => fn());
 export const get = () => selectedId; // id of the selected object, or null
 export const getAll = () => [...selectedIds];// ids of all selected objects
 export const getMode = () => mode; // current gizmo mode
+
+/**
+ * Hand the mouse over to edit mode (true) or take it back (false).
+ * The selection itself is kept, only clicks and the object gizmo are switched off.
+ */
+export function setPaused(value) {
+  paused = value;
+  attachGizmo();
+}
 
 /** Create the gizmo and hook up dragging and click picking. */
 export function initSelection() {
@@ -272,6 +284,7 @@ function initPicking() {
   el.addEventListener('pointerup', (e) => {
     const start = down;
     down = null;
+    if (paused) return; // edit mode handles its own clicks
     if (!start || start.button !== 0 || e.button !== 0 || start.onGizmo) return;
     // ignore clicks that were really orbit drags
     if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
@@ -287,6 +300,7 @@ function initPicking() {
   // Open the object context menu with right-click.
   el.addEventListener('contextmenu', (e) => {
     e.preventDefault();
+    if (paused) return;
 
     const id = pick(e);
 
@@ -299,7 +313,7 @@ function initPicking() {
   });
 
   el.addEventListener('pointermove', (e) => {
-    if (e.buttons || gizmo.dragging) return;
+    if (paused || e.buttons || gizmo.dragging) return;
     // hand cursor over objects, normal cursor over the gizmo or empty space
     el.style.cursor = gizmo.axis !== null && selectedId ? '' : pick(e) ? 'pointer' : '';
   });
@@ -346,18 +360,24 @@ export function setMany(ids) {
   }
 
 
-  // Single object uses its own gizmo.
-  // Multiple objects share a gizmo at their center.
-  if (valid.length === 1) {
+  attachGizmo();
+  emit();
+}
+
+/**
+ * Single object uses its own gizmo.
+ * Multiple objects share a gizmo at their center.
+ * No gizmo while edit mode is on.
+ */
+function attachGizmo() {
+  if (paused || selectedIds.size === 0) {
+    gizmo.detach();
+  } else if (selectedIds.size === 1) {
     gizmo.attach(objects.get(selectedId));
-  } else if (valid.length > 1) {
+  } else {
     resetGroupPivot();
     gizmo.attach(groupPivot);
-  } else {
-    gizmo.detach();
   }
-
-  emit();
 }
 
 /**

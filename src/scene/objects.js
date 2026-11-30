@@ -2,7 +2,9 @@
 // and tells the rest of the app when something was added, removed or changed.
 import * as THREE from 'three';
 import { scene } from './viewport.js';
-import { geometryFor, restHeight, createMaterial } from './presets.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { geometryFor, restHeight, createMaterial, editableBase } from './presets.js';
+import { CREASE_ANGLE } from './meshMath.js';
 
 /** Registry: id -> mesh. Commands only call these functions, so undo can rebuild from plain data. */
 /** @type {Map<string, THREE.Mesh>} */
@@ -84,12 +86,14 @@ function spawnPosition(shape) {
 export function create(data) {
   if (meshes.has(data.id)) remove(data.id);
   const mesh = new THREE.Mesh(geometryFor(data.shape), createMaterial(data.color));
-  mesh.userData = { id: data.id, shape: data.shape };
+  // cage / meshData stay null until the shape is edited (see "Mesh editing" below)
+  mesh.userData = { id: data.id, shape: data.shape, cage: null, meshData: null };
   mesh.position.fromArray(data.position);
   mesh.rotation.fromArray([...data.rotation, 'XYZ']);
   mesh.scale.fromArray(data.scale);
   scene.add(mesh);
   meshes.set(data.id, mesh);
+  if (data.mesh) applyMeshData(mesh, data.mesh);
 
   // keep counters ahead of any id we see (redo, restore, load)
   const n = Number(data.id.split('-').pop());
@@ -103,7 +107,8 @@ export function remove(id) {
   const mesh = meshes.get(id);
   if (!mesh) return;
   scene.remove(mesh);
-  /** @type {THREE.Material} */ (mesh.material).dispose(); // geometry is shared, keep it
+  /** @type {THREE.Material} */ (mesh.material).dispose(); // preset geometry is shared, keep it
+  dropCage(mesh); // an edited shape has its own geometry: free that
   meshes.delete(id);
   emit('remove', id);
 }
@@ -120,7 +125,8 @@ export function toData(id) {
   const mesh = meshes.get(id);
   if (!mesh) throw new Error(`No object ${id}`);
   const round = (v) => Math.round(v * 1e5) / 1e5; // cut float noise like 0.30000000004
-  return {
+  /** @type {import('../types.js').SceneObject} */
+  const data = {
     id,
     shape: mesh.userData.shape,
     position: mesh.position.toArray().map(round),
@@ -128,6 +134,10 @@ export function toData(id) {
     scale: mesh.scale.toArray().map(round),
     color: '#' + /** @type {THREE.MeshStandardMaterial} */ (mesh.material).color.getHexString(),
   };
+  // only edited shapes carry their vertices; untouched presets stay tiny
+  const md = mesh.userData.meshData;
+  if (md) data.mesh = { positions: Array.from(md.positions, round), shading: md.shading };
+  return data;
 }
 
 /** Every object as plain data (used for saving). @returns {import('../types.js').SceneObject[]} */
@@ -151,4 +161,125 @@ export function setColor(id, color) {
   if (!mesh) return;
   /** @type {THREE.MeshStandardMaterial} */ (mesh.material).color.set(color);
   emit('update', id);
+}
+
+// ---------- Mesh editing ----------
+// Untouched objects share one preset geometry per shape. The first time an object is
+// edited it gets its own "cage": a welded copy of the shape whose vertices can be moved.
+// What is drawn is made from the cage, with normals chosen by the shading:
+//   flat   = every triangle lit on its own (hard edges everywhere)
+//   smooth = normals averaged over neighbours (looks rounded)
+//   auto   = hard where faces meet at more than CREASE_ANGLE, smooth elsewhere
+// meshData ({ positions, shading }) is what gets saved and undone; it stays null
+// until an edit is committed, so "just looking" in edit mode changes nothing.
+
+/**
+ * The editable vertices of an object (creates the cage on first use).
+ * Moving its positions and then calling refreshShape() changes the shape on screen.
+ * @returns {THREE.BufferGeometry | null}
+ */
+export function getCage(id) {
+  const mesh = meshes.get(id);
+  if (!mesh) return null;
+  if (!mesh.userData.cage) {
+    mesh.userData.cage = editableBase(mesh.userData.shape);
+    rebuildDisplay(mesh);
+  }
+  return mesh.userData.cage;
+}
+
+/** Redraw after the cage's vertices were moved (live preview while dragging). */
+export function refreshShape(id) {
+  const mesh = meshes.get(id);
+  if (!mesh?.userData.cage) return;
+  mesh.userData.cage.attributes.position.needsUpdate = true;
+  rebuildDisplay(mesh);
+  emit('update', id);
+}
+
+/** Copy of the committed edit, or null for an untouched preset. @returns {import('../types.js').MeshData | null} */
+export function getMeshData(id) {
+  const md = meshes.get(id)?.userData.meshData;
+  return md ? { positions: md.positions.slice(), shading: md.shading } : null;
+}
+
+/** Current edge style of an object (presets count as 'auto'). @returns {import('../types.js').Shading} */
+export function getShading(id) {
+  return meshes.get(id)?.userData.meshData?.shading ?? 'auto';
+}
+
+/**
+ * Set an object's edited shape (null = back to the plain preset). Used by the EditMesh command.
+ * @param {string} id
+ * @param {import('../types.js').MeshData | null} data
+ */
+export function setMeshData(id, data) {
+  const mesh = meshes.get(id);
+  if (!mesh) return;
+  applyMeshData(mesh, data);
+  emit('update', id);
+}
+
+/** Back to the shared preset if nothing was ever committed (called when leaving edit mode). */
+export function releaseCage(id) {
+  const mesh = meshes.get(id);
+  if (mesh && !mesh.userData.meshData) applyMeshData(mesh, null);
+}
+
+function applyMeshData(mesh, data) {
+  if (!data) {
+    dropCage(mesh);
+    mesh.geometry = geometryFor(mesh.userData.shape);
+    setFlat(mesh, false);
+    return;
+  }
+  const cage = mesh.userData.cage ?? (mesh.userData.cage = editableBase(mesh.userData.shape));
+  const pos = cage.attributes.position;
+  if (data.positions.length !== pos.array.length) {
+    // saved with a different vertex layout (e.g. the segment counts changed): keep the preset
+    console.warn(`Ignoring saved shape for ${mesh.userData.id}: vertex count changed`);
+    return applyMeshData(mesh, null);
+  }
+  pos.array.set(data.positions);
+  pos.needsUpdate = true;
+  mesh.userData.meshData = { positions: Float32Array.from(data.positions), shading: data.shading };
+  rebuildDisplay(mesh);
+}
+
+/** Make the drawn geometry from the cage, with normals for the current shading. */
+function rebuildDisplay(mesh) {
+  const cage = mesh.userData.cage;
+  const shading = mesh.userData.meshData?.shading ?? 'auto';
+  const old = mesh.geometry;
+  let display;
+  if (shading === 'flat') {
+    display = cage; // the material does the flat look itself
+  } else if (shading === 'smooth') {
+    display = cage.clone();
+    display.computeVertexNormals();
+  } else {
+    display = toCreasedNormals(cage, THREE.MathUtils.degToRad(CREASE_ANGLE));
+  }
+  display.computeBoundingBox();
+  display.computeBoundingSphere(); // needed for click picking after the shape changed
+  mesh.geometry = display;
+  setFlat(mesh, shading === 'flat');
+  if (old !== display && old !== cage && old !== geometryFor(mesh.userData.shape)) old.dispose();
+}
+
+/** Throw away the object's own geometry (the preset one is shared and kept). */
+function dropCage(mesh) {
+  const { cage } = mesh.userData;
+  if (!cage) return;
+  if (mesh.geometry !== cage && mesh.geometry !== geometryFor(mesh.userData.shape)) mesh.geometry.dispose();
+  cage.dispose();
+  mesh.userData.cage = null;
+  mesh.userData.meshData = null;
+}
+
+function setFlat(mesh, flat) {
+  const material = /** @type {THREE.MeshStandardMaterial} */ (mesh.material);
+  if (material.flatShading === flat) return;
+  material.flatShading = flat;
+  material.needsUpdate = true; // the shader has to be rebuilt for this
 }

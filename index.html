@@ -83,6 +83,30 @@
           </button>
         </div>
 
+        <!-- Edit shape panel: only shown in edit mode (editPanel.js fills in the text) -->
+        <section class="card group edit-panel" id="edit-panel" aria-labelledby="edit-title" hidden>
+          <h2 id="edit-title">Edit shape <span id="edit-target"></span></h2>
+          <p class="edit-hint" id="edit-hint"></p>
+          <label class="edit-line" title="Nearby points follow the ones you drag, so the shape bends (O)">
+            <input type="checkbox" id="edit-soft" /> Soft drag <kbd>O</kbd>
+          </label>
+          <label class="edit-line" id="edit-reach">
+            Reach
+            <input type="range" id="edit-radius" min="0.1" max="3" step="0.05" />
+            <output id="edit-radius-value"></output>
+          </label>
+          <div class="row" role="group" aria-label="Edges">
+            <span class="edit-label">Edges</span>
+            <button type="button" data-shading="flat">Sharp</button>
+            <button type="button" data-shading="auto">Auto</button>
+            <button type="button" data-shading="smooth">Smooth</button>
+          </div>
+          <div class="row">
+            <button type="button" id="edit-reset" class="quiet" title="Back to the original shape (undoable)">Reset shape</button>
+            <button type="button" id="edit-done" title="Leave edit mode (Tab / Esc)">Done</button>
+          </div>
+        </section>
+
         <!-- Right-click menu for 3D objects -->
         <div
           id="object-context-menu"
@@ -119,6 +143,11 @@
 
           <!-- Separator -->
           <div class="context-divider" role="separator"></div>
+
+          <!-- Reshape the object's points (edit mode) -->
+          <button type="button" role="menuitem" data-action="editShape">
+            Edit shape (Tab)
+          </button>
 
           <!-- Future feature: Rename -->
           <button

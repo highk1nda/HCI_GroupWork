@@ -8,6 +8,8 @@ import { SetColor } from '../commands/SetColor.js';
 import { ClearAll } from '../commands/ClearAll.js';
 import { BatchCommand } from '../commands/Batch.js';
 import { GroupObjects, UngroupObjects } from '../commands/GroupObjects.js';
+import { EditMesh } from '../commands/EditMesh.js';
+import { sameMeshData } from '../scene/meshMath.js';
 import * as groups from '../scene/groups.js';
 import * as objects from '../scene/objects.js';
 import * as selection from '../scene/selection.js';
@@ -282,6 +284,13 @@ export function dispatch(i, source) {
               source
             )
       );
+    }
+
+    // Reshaping in edit mode (moved vertices, edge style, reset). before/after are whole
+    // vertex lists: a few thousand numbers at most, so a full copy keeps undo simple.
+    case 'editMesh': {
+      if (!objects.has(i.id) || sameMeshData(i.before, i.after)) return;
+      return history.execute(new EditMesh(i.id, i.before, i.after, i.label ?? 'Edit mesh', source));
     }
 
    //This allows Clear Scene to remove both objects and groups while preserving the ability to undo.

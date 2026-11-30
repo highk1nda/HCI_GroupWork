@@ -18,6 +18,8 @@ import { initHandSettings } from './ui/handSettings.js';
 import { initGestureOverlay } from './ui/gestureOverlay.js';
 import { initChatPanel } from './ui/chatPanel.js';
 import { initContextMenu } from './ui/contextMenu.js';
+import { initEditMode, onEditModeChange, isActive as isEditing, editing } from './scene/editMode.js';
+import { initEditPanel } from './ui/editPanel.js';
 
 const MODE_NAMES = { translate: 'Move', rotate: 'Rotate', scale: 'Scale' };
 
@@ -31,6 +33,8 @@ initHistoryPanel();
 initChatPanel();
 initInputMode();
 initShortcuts();
+initEditMode();
+initEditPanel();
 
 // Gestures: every camera frame goes to the recognizer (or the recorder while recording)
 gestureStore.initStore();
@@ -49,6 +53,10 @@ const refreshStatus = () => {
   const mode = `Gizmo: ${MODE_NAMES[getMode()]} · W move · E rotate · R scale`;
   const count = getSelectedAll().length;
 
+  if (isEditing()) {
+    return setBaseStatus(`Editing ${editing()} · click points to reshape · O soft drag · Ctrl+Z undo · Tab / Esc done`);
+  }
+
   setBaseStatus(count > 1
     ? `Selected ${count} objects · W move · E rotate · R scale · Ctrl+C/X/V · Del delete`
     : id
@@ -56,6 +64,7 @@ const refreshStatus = () => {
       : `Nothing selected · click an object · ${mode}`);
 };
 onSelectionChange(refreshStatus);
+onEditModeChange(refreshStatus);
 refreshStatus();
 
 history.onChange(({ kind, command }) => {

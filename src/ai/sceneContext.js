@@ -31,7 +31,8 @@ export function describeScene(list, selectedId) {
     .slice(0, MAX_LISTED)
     .map(
       (o) =>
-        `- ${o.id}: ${o.shape}, ${colorWord(o.color)}, at (${o.position.map(round1).join(', ')}), size ${round1(avg(o.scale))}`,
+        // reshaped objects only get one word: the model doesn't need thousands of vertex numbers
+        `- ${o.id}: ${o.shape}${o.mesh ? ' (reshaped)' : ''}, ${colorWord(o.color)}, at (${o.position.map(round1).join(', ')}), size ${round1(avg(o.scale))}`,
     );
   if (list.length > MAX_LISTED) lines.push(`...and ${list.length - MAX_LISTED} more`);
   const n = list.length;
