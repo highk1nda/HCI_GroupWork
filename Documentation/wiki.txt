@@ -88,7 +88,7 @@ After seeing alternatives we decided to stick with our original version from fir
 
 AI made (Accessibility) (Made by Daniel):
 ┌─────────────────────────────────────────────────────────┐
-│ ⚙ Accessibility settings                    [Close ✕]  │
+│ ⚙ Accessibility settings                    [Close ✕]   │
 ├─────────────────────────────────────────────────────────┤
 │ INPUT METHODS                                           │
 │  Mouse + keyboard   [ always on ]                       │
@@ -130,7 +130,7 @@ AI made (Accessibility) (Made by Daniel):
 └─────────────────────────────────────────────────────────┘
 Normal:
 ┌──────────────────────────────────────┐
-│ [⚙] 🎤 📷 (indicator)               │
+│ [⚙] 🎤 📷 (indicator)                │
 │                                      │
 │          Camera view                 │
 │                                      │
