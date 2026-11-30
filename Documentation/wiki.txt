@@ -199,3 +199,18 @@ Next week: Implement the program (fully) and test it by ourseleves.
 Improvements: Still focus on teamwork as it is our biggest problem right now.
 
 Logged by Nauris
+
+28.11.2026:
+
+Implementation
+
+Worked on the gesture controls for the 3D workspace. So far the following gestures are defined:
+
+Scale the object: both hands pinching, moving them apart makes the object bigger and moving them together makes it smaller.
+Rotate the camera: closed fist + move (this one still needs to be fixed).
+Move the selected object: pinch (thumb + index finger).
+
+Evaluation
+Created the evaluation questions and the forms for collecting feedback. Interviewed one user.
+
+Logged by Daniel
