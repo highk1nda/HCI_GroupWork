@@ -214,3 +214,27 @@ Evaluation
 Created the evaluation questions and the forms for collecting feedback. Interviewed one user.
 
 Logged by Daniel
+
+
+30.11.2026:
+
+1. Implementation (geometry editing)
+Added an "Edit shape" mode to the 3D editor so objects are no longer limited to the hardcoded
+shapes. Select an object and press Tab (or right-click -> Edit shape) to see its points. Points
+can be clicked (Shift+click for more, A for all) and moved, rotated or scaled with the gizmo.
+"Soft drag" (O) makes nearby points follow with a smooth falloff, so a cube can be bent into a
+rounded shape instead of only stretched. Edges can be switched between Sharp, Auto and Smooth.
+Every change is one undo step (same dispatcher/command system as the rest of the app) and
+edited shapes are saved with the scene. Merged into main as pull request #2.
+
+2. Testing
+Tested the edit mode on all six shapes (move, soft drag, edges, undo/redo, save and reload,
+copy/paste). Also tested the hand gestures and noticed that the gesture notes and the code
+differ slightly (selecting by pointing is not implemented yet, orbit uses fist + open hand).
+
+3. Next steps
+Connect edit mode to the hand gestures (pinch moves the selected points) and allow clicking
+an edge to select it.
+
+
+Logged by Zura
