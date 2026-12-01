@@ -1,0 +1,49 @@
+# 3D Demo — HCI Group Work
+
+A small browser 3D editor you can control with mouse + keyboard, chat, voice and hand gestures.
+How the code works: [plan_folders/HOW-IT-WORKS.md](plan_folders/HOW-IT-WORKS.md).
+
+## Run it
+
+In this folder:
+
+```powershell
+python -m http.server 5173
+```
+
+Open http://localhost:5173 in desktop Chrome. Unit tests: http://localhost:5173/tests/
+
+## Chat and voice commands
+
+Type in the AI assistant panel, or click **Mic** and hold Space (or the mic button) to speak.
+Every sentence goes through the same `handle(text, source)` (`src/ai/handle.js`):
+
+1. **Simple questions** ("how many cubes?", "what's selected?", "what's in the scene?",
+   "what color is the heart?") are answered straight from the scene.
+2. **Premade commands** run instantly, offline and free, also several in one sentence:
+   "add 3 blue cones", "add a cube and make it red", "add a heart, paint it purple and rotate it 90 degrees",
+   "make it twice as big", "move it 2 left", "delete all cubes", "undo", "zoom in".
+3. **Anything else** goes to the AI as a whole sentence, e.g. "make the biggest sphere green",
+   "line up three cubes in a row".
+
+One sentence = one undo step, labelled with the sentence in Past actions. If the AI's answer has an invalid
+step, or creates objects you didn't ask for, nothing runs and the chat says why.
+
+### Choosing the AI
+
+The switch at the top of the chat picks **Claude · Ollama · LM Studio**. Each has a status dot
+(green = reachable, grey = offline, amber = answering). The gear sets the address and model,
+tests the connection, and turns on *fallback* (if the chosen AI doesn't answer, try the others).
+The choice is saved in the browser (`localStorage` key `demo3d.ai`). Under each reply you see
+which AI answered and how long it took.
+
+| | Claude | Ollama | LM Studio |
+| --- | --- | --- | --- |
+| Start it | `cd bridge` then `python bridge.py` ([bridge/README.md](bridge/README.md)) | Ollama app running, `ollama pull qwen3.5:4b` | Developer tab, start server, Enable CORS |
+| Address | localhost:8787 | localhost:11434 | localhost:1234 |
+| Cost / internet | your Claude plan / needed | free / offline | free / offline |
+
+The Claude bridge is **personal and local only**: it uses your Claude Code login and plan limits.
+Never deploy it or share it. Premade commands work even when no AI is running.
+
+The plans: `plan_folders/chat-voice-commands-plan.pdf`, `plan_folders/3D_Demo_-_AI_Selection_Plan.pdf`.

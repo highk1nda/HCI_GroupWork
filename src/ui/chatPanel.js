@@ -1,16 +1,19 @@
-import { FEATURES, AI_CONFIG } from '../config.js';
-import { runAI } from '../ai/aiCommands.js';
-import { health } from '../ai/llmClient.js';
+import { FEATURES } from '../config.js';
+import { handle } from '../ai/handle.js';
+import { PROVIDERS } from '../ai/providers.js';
+import { describeAction } from '../ai/validate.js';
 import * as voice from '../input/voice.js';
-import { PALETTE } from '../types.js';
+import { mountProviderSwitch } from './providerSwitch.js';
 
 // AI assistant chat panel, docked right-middle of the workspace. Typing and the mic
-// both call send() -> runAI(text). Messages live only in memory (last 30).
+// both call send() -> handle(text, source): premade commands first, then the AI picked in the
+// switch at the top (Claude / Ollama / LM Studio, see providerSwitch.js).
+// Messages live only in memory (last 30).
 
 const MAX_MESSAGES = 30;
 const OPEN_KEY = 'demo3d.chatOpen';
-const CHIPS = ['add a red cube', 'add a ball', "what's in the scene?"];
-const COLOR_HEX = Object.fromEntries(PALETTE.map((c) => [c.name, c.hex]));
+const CHIPS = ['add a cube and make it red', 'add 3 blue cones', "what's in the scene?"];
+const PATH_LABEL = { rules: 'premade command · no AI', local: 'answered from the scene · no AI' };
 
 const MIC_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
@@ -20,8 +23,7 @@ const SEND_ICON =
 let el = null; // DOM elements
 let messages = []; // { role: 'user' | 'ai' | 'system', text, spoken?, actions?, pending? }
 let request = null; // AbortController of the running request
-let status = 'checking'; // 'online' | 'offline' | 'thinking' | 'checking'
-let statusNote = '';
+let aiSwitch = null; // the Claude / Ollama / LM Studio switch
 let spacePushToTalk = false; // Mic mode on: hold Space to talk
 let micBlocked = false;
 
@@ -33,10 +35,10 @@ export function initChatPanel() {
     'beforeend',
     `<section class="card chat" id="chat-panel" aria-label="AI assistant">
        <header class="chat-head">
-         <button type="button" class="chat-dot" aria-label="AI status"></button>
          <h2>AI assistant</h2>
          <button type="button" class="chat-collapse" title="Collapse" aria-label="Collapse the AI assistant">–</button>
        </header>
+       <div class="chat-ai"></div>
        <ol class="chat-log"></ol>
        <form class="chat-input" autocomplete="off">
          <input type="text" placeholder="Ask or command… e.g. add a red cube" aria-label="Message to the AI assistant" />
@@ -51,7 +53,6 @@ export function initChatPanel() {
     workspace,
     panel,
     tab: document.getElementById('chat-tab'),
-    dot: panel.querySelector('.chat-dot'),
     log: panel.querySelector('.chat-log'),
     form: panel.querySelector('.chat-input'),
     input: panel.querySelector('.chat-input input'),
@@ -68,7 +69,7 @@ export function initChatPanel() {
     setOpen(true);
     el.input.focus();
   });
-  el.dot.addEventListener('click', () => checkHealth(true));
+  aiSwitch = mountProviderSwitch(panel.querySelector('.chat-ai'));
   el.input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && request) {
       e.preventDefault();
@@ -86,7 +87,6 @@ export function initChatPanel() {
   }
   setOpen(open, false);
   render();
-  checkHealth(false);
 }
 
 /** Show the panel (Mic mode, the AI tab, the / key). */
@@ -110,42 +110,14 @@ function setOpen(open, remember = true) {
     } catch {
       // not remembered, that's fine
     }
-    if (open) checkHealth(false);
+    if (open) aiSwitch?.refresh();
   }
-}
-
-// ---------- status dot ----------
-
-/** Color of the status dot + its hover text. */
-function setStatus(next, note = statusNote) {
-  status = next;
-  statusNote = note;
-  el.dot.dataset.status = next;
-  const label = { online: 'LM Studio reachable', offline: 'AI offline', thinking: 'Thinking…', checking: 'Checking LM Studio…' }[next];
-  el.dot.title = `${label} · model ${AI_CONFIG.model}${note ? `\n${note}` : ''}\nClick to check again.`;
-}
-
-/** Ask LM Studio for its models: green if reachable, grey if not. */
-async function checkHealth(announce) {
-  if (request) return;
-  setStatus('checking');
-  const { ok, models } = await health();
-  if (request) return;
-  if (!ok) {
-    setStatus('offline', `Start the LM Studio server at ${AI_CONFIG.baseUrl} with CORS enabled.`);
-    if (announce || !messages.length) system(`AI offline: LM Studio isn't reachable at ${AI_CONFIG.baseUrl}. Mouse, keyboard and gestures still work.`);
-    return;
-  }
-  const known = models.includes(AI_CONFIG.model);
-  setStatus('online', known ? '' : `Model "${AI_CONFIG.model}" is not in LM Studio's list: ${models.join(', ') || 'none'}.`);
-  if (!known) system(`LM Studio is running, but model "${AI_CONFIG.model}" isn't in its list (${models.join(', ') || 'none'}). Set AI_CONFIG.model in src/config.js.`);
-  else if (announce) system(`LM Studio reachable · ${AI_CONFIG.model}`);
 }
 
 // ---------- sending ----------
 
-/** One sentence (typed or spoken) -> runAI -> reply bubble. */
-async function send(text, { spoken = false } = {}) {
+/** One sentence (typed or spoken) -> handle() -> reply bubble. */
+async function send(text, { spoken = false, alternatives = [] } = {}) {
   text = text.trim();
   if (!text || request) return;
   el.input.value = '';
@@ -153,13 +125,14 @@ async function send(text, { spoken = false } = {}) {
   const pending = push({ role: 'ai', text: '', pending: true }); // "..." bubble, filled in when the answer comes
   request = new AbortController();
   setBusy(true);
+  const settings = aiSwitch.getSettings();
   try {
-    const { reply, actions } = await runAI(text, request.signal);
-    Object.assign(pending, { text: reply, actions, pending: false });
-    setStatus('online', '');
+    const r = await handle(text, spoken ? 'voice' : 'ai', { signal: request.signal, alternatives, settings });
+    Object.assign(pending, { text: r.reply, actions: r.actions, path: r.path, ms: r.ms, fellBack: r.fellBack, pending: false });
+    if (PROVIDERS[r.path]) aiSwitch.markResult(r.path, true);
   } catch (err) {
     Object.assign(pending, { role: 'system', text: err.message, pending: false });
-    setStatus(err.kind === 'offline' ? 'offline' : 'online');
+    if (err.kind === 'offline' || err.kind === 'timeout') aiSwitch.markResult(settings.provider, false);
   } finally {
     request = null;
     setBusy(false);
@@ -172,8 +145,8 @@ function setBusy(busy) {
   el.input.disabled = busy;
   el.send.disabled = busy;
   el.mic.disabled = busy || micBlocked;
-  if (busy) setStatus('thinking');
-  else el.input.focus();
+  aiSwitch.setBusy(busy);
+  if (!busy) el.input.focus();
 }
 
 /** Add a message (only the last 30 are kept) and redraw. */
@@ -223,12 +196,24 @@ function render() {
     for (const a of m.actions ?? []) {
       const line = document.createElement('div');
       line.className = 'action-line';
-      const dot = document.createElement('span');
-      dot.className = 'dot';
-      dot.style.background = a.color ?? 'transparent';
-      if (!a.color) dot.classList.add('default');
-      line.append(dot, `Add ${a.shape}${a.count > 1 ? ` ×${a.count}` : ''}`);
+      if (a.op === 'add' || a.op === 'color') {
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        dot.style.background = a.color ?? 'transparent';
+        if (!a.color) dot.classList.add('default');
+        line.append(dot);
+      }
+      line.append(describeAction(a));
       li.append(line);
+    }
+    if (m.path && m.role === 'ai') {
+      // which AI answered and how long it took, "fallback" if the chosen one was skipped
+      const tag = document.createElement('div');
+      tag.className = `path-tag ${m.path}`;
+      tag.textContent = PROVIDERS[m.path]
+        ? `${PROVIDERS[m.path].label}${m.ms != null ? ` · ${(m.ms / 1000).toFixed(1)} s` : ''}${m.fellBack ? ' · fallback' : ''}`
+        : PATH_LABEL[m.path];
+      li.append(tag);
     }
     el.log.append(li);
   }

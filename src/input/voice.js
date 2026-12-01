@@ -1,5 +1,5 @@
 // Push-to-talk speech -> text with the Web Speech API (Chrome sends the audio to
-// Google, so it needs internet). The text goes to the same runAI() as typing; this
+// Google, so it needs internet). The text goes to the same handle(text, source) as typing; this
 // module only turns speech into words. Chrome asks for the microphone on first use.
 
 let rec = null;

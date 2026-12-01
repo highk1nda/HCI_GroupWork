@@ -1,24 +1,34 @@
 // Tiny in-browser test runner (stands in for Vitest until the project has a Node toolchain).
-import { History } from '../src/commands/history.js';
-import { parse } from '../src/input/parser.js';
+import { History, CompositeCommand } from '../src/commands/history.js';
+import { parseClause, parseSentence, parseTarget, answerQuestion, asksForNewObjects } from '../src/input/parser.js';
+import { normalize, splitClauses, resolveTarget } from '../src/ai/normalize.js';
+import { planActions } from '../src/ai/plan.js';
 import { poseFeatures, poseDistance, handSpeed, handSpread, OneEuroFilter, HandLandmarkSmoother, classifyHandPose, classifyHands, mapHandednessLabel, movedTransform, scaledTransform, orbitSwipeDegrees, palmCenter } from '../src/input/gestures/features.js';
 import { parseGestures, emptyData } from '../src/input/gestures/store.js';
 import { checkPose } from '../src/input/gestures/recorder.js';
 import { distancesPerShape, pickBest, nearestOtherShape, HoldTrigger, FrameDebouncer } from '../src/input/gestures/poseMatcher.js';
 import { dtw, resample, autoTrim, buildTemplate, MotionWatcher, TEMPLATE_LEN } from '../src/input/gestures/motionMatcher.js';
 import { describeScene, colorWord, MAX_LISTED } from '../src/ai/sceneContext.js';
-import { parseReply, validateActions, UnreadableReply } from '../src/ai/validate.js';
+import { parseReply, validateActions, UnreadableReply, parseTargetRef, describeAction, OPS } from '../src/ai/validate.js';
 import { buildMessages, REPLY_SCHEMA, SYSTEM_PROMPT } from '../src/ai/prompt.js';
+import { loadSettings, saveSettings, defaultSettings, askWithFallback, health, PROVIDER_IDS } from '../src/ai/providers.js';
 import { falloff, edgePairs, sameMeshData, isMeshData } from '../src/scene/meshMath.js';
+
+// bridge/schema.json must stay the same as REPLY_SCHEMA (checked below)
+const BRIDGE_SCHEMA = await fetch('../bridge/schema.json').then((r) => r.json()).catch(() => null);
 
 const results = [];
 // run one test and record pass / fail (a thrown error = fail)
+const running = []; // async tests still running
 function test(name, fn) {
+  const entry = { name, ok: true };
+  results.push(entry);
   try {
-    fn();
-    results.push({ name, ok: true });
+    const r = fn();
+    // async test: it passes unless its promise rejects
+    if (r && typeof r.then === 'function') running.push(r.catch((err) => Object.assign(entry, { ok: false, err })));
   } catch (err) {
-    results.push({ name, ok: false, err });
+    Object.assign(entry, { ok: false, err });
   }
 }
 function assert(cond, msg = 'assertion failed') {
@@ -112,58 +122,186 @@ test('clear empties both stacks', () => {
   assert(!h.canUndo && !h.canRedo);
 });
 
-// ---------- Parser (phase 2) ----------
+// ---------- Chat / voice: normalize, clauses, references ----------
 
-const T = { position: [0, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
-const ctx = { selectedId: 'cube-1', getTransform: () => structuredClone(T) };
-const none = { selectedId: null, getTransform: () => structuredClone(T) };
-
-test('parser: undo / redo / save', () => {
-  eq(parse('Undo', ctx), { type: 'undo' });
-  eq(parse('redo that', ctx), { type: 'redo' });
-  eq(parse('save', ctx), { type: 'save' });
+test('normalize: case, punctuation, fillers, number words', () => {
+  eq(normalize('Add a Cube!'), 'add cube');
+  eq(normalize('um can you please add a cube'), 'add cube');
+  eq(normalize('three blue cones'), '3 blue cone');
+  eq(normalize('Add twenty five spheres.'), 'add 25 sphere');
+  eq(normalize("What's selected?"), 'what is selected');
+  eq(normalize('scale it to 1.5'), 'scale it to 1.5');
+  eq(normalize('delete cube-2'), 'delete cube-2');
 });
 
-test('parser: add with and without color', () => {
-  eq(parse('add a cube', none), { type: 'add', shape: 'cube' });
-  eq(parse('add a blue cone', none), { type: 'add', shape: 'cone', color: '#1e88e5' });
-  eq(parse('create a heart in red', none), { type: 'add', shape: 'heart', color: '#e53935' });
-  eq(parse('add an orange ball', none), { type: 'add', shape: 'sphere', color: '#fb8c00' });
-  eq(parse('add a sparkly cube', none), null);
+test('normalize: synonyms and speech slips', () => {
+  eq(normalize('spawn a box'), 'add cube');
+  eq(normalize('paint the ball purple'), 'color sphere purple');
+  eq(normalize('remove the pyramid'), 'delete cone');
+  eq(normalize('add a read queue'), 'add red cube');
+  eq(normalize('make it blew'), 'make it blue');
+  eq(normalize('rot ate it left'), 'rotate it left');
+  eq(normalize('twice as big'), '2 times as big');
+  eq(normalize('select this one'), 'select this');
 });
 
-test('parser: make it <color> needs a selection', () => {
-  eq(parse('make it red', ctx), { type: 'setColor', id: 'cube-1', color: '#e53935' });
-  eq(parse('Purple!', ctx), { type: 'setColor', id: 'cube-1', color: '#8e24aa' });
-  eq(parse('make it red', none), null);
+test('splitClauses: splits on and / then / commas only before a verb or "it"', () => {
+  eq(splitClauses(normalize('add a cube and make it red')), ['add cube', 'make it red']);
+  eq(splitClauses(normalize('add a ball then make it twice as big')), ['add sphere', 'make it 2 times as big']);
+  eq(splitClauses(normalize('add a heart, paint it purple and rotate it 90 degrees')), ['add heart', 'color it purple', 'rotate it 90 degrees']);
+  eq(splitClauses(normalize('add a cube and then after that delete it')), ['add cube', 'delete it']);
+  eq(splitClauses(normalize('add a red and blue cube')), ['add red and blue cube']);
+  eq(splitClauses(normalize('undo, undo')), ['undo', 'undo']);
 });
 
-test('parser: delete it / delete <id>', () => {
-  eq(parse('delete it', ctx), { type: 'delete', id: 'cube-1' });
-  eq(parse('remove heart-2', ctx), { type: 'delete', id: 'heart-2' });
-  eq(parse('delete sphere 3', ctx), { type: 'delete', id: 'sphere-3' });
-  eq(parse('delete it', none), null);
+const so = (id, shape, color = '#1e88e5') => ({ id, shape, color });
+const SCENE = [so('cube-1', 'cube', '#e53935'), so('cube-2', 'cube'), so('sphere-1', 'sphere')];
+
+test('resolveTarget: "it" = made in this sentence, else selected, else newest', () => {
+  eq(resolveTarget({ ref: 'it' }, { objects: SCENE, selectedId: 'cube-1', created: ['new#0'] }), 'new#0');
+  eq(resolveTarget({ ref: 'it' }, { objects: SCENE, selectedId: 'cube-1', created: [] }), 'cube-1');
+  eq(resolveTarget({ ref: 'it' }, { objects: SCENE, selectedId: null, created: [] }), 'sphere-1');
+  eq(resolveTarget({ ref: 'it' }, { objects: [], selectedId: null, created: [] }), null);
 });
 
-test('parser: bigger / smaller use fixed steps', () => {
-  const big = parse('make it bigger', ctx);
-  eq(big.type, 'transform');
-  eq(big.before.scale, [1, 1, 1]);
-  eq(big.after.scale, [1.25, 1.25, 1.25]);
-  eq(parse('smaller', ctx).after.scale, [0.8, 0.8, 0.8]);
+test('resolveTarget: "the cube" / "the red cube" / ids', () => {
+  const ctx = { objects: SCENE, selectedId: null, created: [] };
+  eq(resolveTarget({ ref: 'shape', shape: 'sphere' }, ctx), 'sphere-1'); // the only one
+  eq(resolveTarget({ ref: 'shape', shape: 'cube' }, ctx), 'cube-2'); // several: the newest
+  eq(resolveTarget({ ref: 'shape', shape: 'cube' }, { ...ctx, selectedId: 'cube-1' }), 'cube-1'); // several: the selected one
+  eq(resolveTarget({ ref: 'shape', shape: 'cube', color: 'red' }, ctx), 'cube-1');
+  eq(resolveTarget({ ref: 'shape', shape: 'heart' }, ctx), null);
+  eq(resolveTarget({ ref: 'id', id: 'cube-2' }, ctx), 'cube-2');
+  eq(resolveTarget({ ref: 'id', id: 'cube-9' }, ctx), null);
 });
 
-test('parser: rotate and move', () => {
-  assert(near(parse('rotate left', ctx).after.rotation[1], Math.PI / 4));
-  assert(near(parse('turn it right', ctx).after.rotation[1], -Math.PI / 4));
-  eq(parse('move it left', ctx).after.position, [-0.5, 0.5, 0]);
-  eq(parse('move up', ctx).after.position, [0, 1, 0]);
-  eq(parse('move up', none), null);
+// ---------- Chat / voice: premade commands ----------
+
+const clause = (text) => parseClause(splitClauses(normalize(text))[0]);
+
+test('parser: add with count, color and synonyms', () => {
+  eq(clause('add a cube'), { op: 'add', shape: 'cube', color: 'default', count: 1 });
+  eq(clause('add 3 blue cones'), { op: 'add', shape: 'cone', color: 'blue', count: 3 });
+  eq(clause('create a heart in red'), { op: 'add', shape: 'heart', color: 'red', count: 1 });
+  eq(clause('add another ball'), { op: 'add', shape: 'sphere', color: 'default', count: 1 });
+  eq(clause('add fifty cubes').count, 50); // capped to 10 by validation, not here
+  eq(clause('add a sparkly cube'), null);
 });
 
-test('parser: unknown text returns null', () => {
-  eq(parse('', ctx), null);
-  eq(parse('sing me a song', ctx), null);
+test('parser: color, with "it", a shape or an id as target', () => {
+  eq(clause('make it red'), { op: 'color', target: 'it', color: 'red' });
+  eq(clause('Purple!'), { op: 'color', target: 'it', color: 'purple' });
+  eq(clause('paint the red cube green'), { op: 'color', target: 'red cube', color: 'green' });
+  eq(clause('turn cube 2 yellow'), { op: 'color', target: 'cube-2', color: 'yellow' });
+  eq(clause('change the color of the ball to white'), { op: 'color', target: 'sphere', color: 'white' });
+  eq(clause('make the biggest sphere green'), null); // -> AI
+});
+
+test('parser: scale steps, factors and absolute size', () => {
+  eq(clause('bigger'), { op: 'scale', target: 'it', factor: 1.25 });
+  eq(clause('make it smaller'), { op: 'scale', target: 'it', factor: 0.8 });
+  eq(clause('make it much bigger'), { op: 'scale', target: 'it', factor: 2 });
+  eq(clause('make it twice as big'), { op: 'scale', target: 'it', factor: 2 });
+  eq(clause('make the cone 3 times bigger'), { op: 'scale', target: 'cone', factor: 3 });
+  eq(clause('scale it to 2'), { op: 'scale', target: 'it', size: 2 });
+  eq(clause('double it'), { op: 'scale', target: 'it', factor: 2 });
+});
+
+test('parser: rotate and move with defaults and numbers', () => {
+  eq(clause('rotate it'), { op: 'rotate', target: 'it', degrees: 45 });
+  eq(clause('rotate left'), { op: 'rotate', target: 'it', degrees: 45, direction: 'left' });
+  eq(clause('turn the heart right by 30 degrees'), { op: 'rotate', target: 'heart', degrees: 30, direction: 'right' });
+  eq(clause('rotate it 90 degrees'), { op: 'rotate', target: 'it', degrees: 90 });
+  eq(clause('move it left'), { op: 'move', target: 'it', direction: 'left', distance: 0.5 });
+  eq(clause('move the cube 2 forward'), { op: 'move', target: 'cube', direction: 'forward', distance: 2 });
+  eq(clause('move up'), { op: 'move', target: 'it', direction: 'up', distance: 0.5 });
+  eq(clause('raise it'), { op: 'move', target: 'it', direction: 'up', distance: 0.5 });
+});
+
+test('parser: delete, select, undo / redo / save / clear, camera', () => {
+  eq(clause('delete it'), { op: 'delete', target: 'it' });
+  eq(clause('remove heart-2'), { op: 'delete', target: 'heart-2' });
+  eq(clause('delete everything'), { op: 'clear' });
+  eq(clause('delete all cubes'), { op: 'delete', target: 'all cube' });
+  eq(clause('select the red cube'), { op: 'select', target: 'red cube' });
+  eq(clause('deselect'), { op: 'select', target: 'none' });
+  eq(clause('Undo'), { op: 'undo' });
+  eq(clause('redo that'), { op: 'redo' });
+  eq(clause('save'), { op: 'save' });
+  eq(clause('clear the scene'), { op: 'clear' });
+  eq(clause('zoom in'), { op: 'zoom', direction: 'in' });
+  eq(clause('orbit left'), { op: 'orbit', direction: 'left', degrees: 30 });
+  eq(clause('focus on the sphere'), { op: 'focus', target: 'sphere' });
+});
+
+test('parseSentence: every clause must match, or the whole sentence goes to the AI', () => {
+  eq(parseSentence('add a cube and make it red'), [{ op: 'add', shape: 'cube', color: 'default', count: 1 }, { op: 'color', target: 'it', color: 'red' }]);
+  eq(parseSentence('um can you add a ball please').length, 1);
+  eq(parseSentence('add a cube and put it on top of the cylinder').length, 2); // both clauses are rules now
+  eq(parseSentence('add a cube and make it look shiny'), null); // one unknown clause: never half-run
+  eq(parseSentence('line up three cubes in a row'), null);
+  eq(parseSentence("what's the weather?"), null);
+  eq(parseSentence(''), null);
+});
+
+test('parseTarget: it, ids, shapes with colors', () => {
+  eq(parseTarget(''), 'it');
+  eq(parseTarget('this'), 'it');
+  eq(parseTarget('cube 3'), 'cube-3');
+  eq(parseTarget('red heart'), 'red heart');
+  eq(parseTarget('biggest sphere'), null);
+});
+
+test('answerQuestion: counts, selection, scene, colors (no AI)', () => {
+  const list = [so('cube-1', 'cube', '#e53935'), so('cube-2', 'cube'), so('heart-1', 'heart', '#8e24aa')];
+  eq(answerQuestion('how many cubes are there?', list, null), 'There are 2 cubes.');
+  eq(answerQuestion('How many red cubes?', list, null), 'There is 1 red cube.');
+  eq(answerQuestion('how many spheres', list, null), 'There are no spheres.');
+  eq(answerQuestion('how many objects are there', list, null), 'There are 3 objects.');
+  eq(answerQuestion("what's selected?", list, 'heart-1'), 'Selected: purple heart (heart-1).');
+  eq(answerQuestion('what is selected', list, null), 'Nothing is selected.');
+  eq(answerQuestion("what's in the scene?", list, null), '3 objects: 2 cubes, 1 heart.');
+  eq(answerQuestion("what's in the scene?", [], null), 'The scene is empty.');
+  eq(answerQuestion('what color is the heart', list, null), 'heart-1 is purple.');
+  eq(answerQuestion('what color is the cube', list, null), 'There are 2 cubes: cube-1 is red, cube-2 is blue.');
+  eq(answerQuestion("what's the weather?", list, null), null);
+  eq(answerQuestion('add a cube', list, null), null);
+});
+
+// ---------- Chat / voice: one undo step per sentence ----------
+
+test('history batch: one sentence = one undo step, undone in reverse order', () => {
+  const h = new History();
+  const log = [];
+  const events = [];
+  h.onChange((e) => events.push(e.kind));
+  h.beginBatch('add a cube and make it red', 'ai');
+  h.execute(cmd(log, 'a'));
+  h.execute(cmd(log, 'b'));
+  eq(events, []); // nothing announced until the sentence is done
+  const c = h.endBatch();
+  assert(c instanceof CompositeCommand);
+  eq(h.undoStack.length, 1);
+  eq(c.label, 'add a cube and make it red');
+  eq(c.source, 'ai');
+  h.undo();
+  eq(log, ['do a', 'do b', 'undo b', 'undo a']);
+  h.redo();
+  eq(log.slice(-2), ['do a', 'do b']);
+  eq(events, ['execute', 'undo', 'redo']);
+});
+
+test('history batch: an empty batch leaves no entry; undo closes an open batch first', () => {
+  const h = new History();
+  h.beginBatch('nothing', 'ai');
+  eq(h.endBatch(), null);
+  eq(h.undoStack.length, 0);
+  const log = [];
+  h.beginBatch('one', 'ai');
+  h.execute(cmd(log, 'a'));
+  h.undo();
+  eq(log, ['do a', 'undo a']);
+  eq(h.batch, null);
 });
 
 // ---------- Gestures: features, store, recorder ----------
@@ -666,19 +804,26 @@ test('colorWord: palette names, anything else is custom', () => {
   eq(colorWord('#123456'), 'custom');
 });
 
-test('prompt: starts with /no_think, scene + command last, schema allows only add', () => {
+test('prompt: starts with /no_think, scene + command last, schema allows every op', () => {
   assert(SYSTEM_PROMPT.startsWith('/no_think'));
   const msgs = buildMessages('Scene: 0 objects. Selected: none.\nCounts: none.', 'add a cube');
   eq(msgs[0].role, 'system');
   assert(msgs.at(-1).content.endsWith('Command: add a cube'));
-  eq(REPLY_SCHEMA.properties.actions.items.properties.op.enum, ['add']);
-  msgs.filter((m) => m.role === 'assistant').forEach((m) => parseReply(m.content)); // examples are valid JSON
+  eq(REPLY_SCHEMA.properties.actions.items.properties.op.enum, OPS);
+  // the examples are valid JSON and pass validation without dropping anything
+  msgs.filter((m) => m.role === 'assistant').forEach((m) => eq(validateActions(parseReply(m.content).actions).dropped, 0));
 });
 
-test('parseReply: plain JSON, a leftover <think> block, text around it', () => {
+test('bridge/schema.json is the same schema the editor uses', () => {
+  assert(BRIDGE_SCHEMA, 'could not load bridge/schema.json');
+  eq(BRIDGE_SCHEMA, REPLY_SCHEMA);
+});
+
+test('parseReply: plain JSON, a leftover <think> block, text around it, an object', () => {
   eq(parseReply('{"reply":"Hi","actions":[]}'), { reply: 'Hi', actions: [] });
   eq(parseReply('<think>hmm</think>\n{"reply":"Ok","actions":[]}').reply, 'Ok');
   eq(parseReply('Sure! {"reply":"Ok","actions":[{"op":"add"}]} done').actions.length, 1);
+  eq(parseReply({ reply: 'Hi', actions: [{ op: 'undo' }] }), { reply: 'Hi', actions: [{ op: 'undo' }] });
 });
 
 test('parseReply: garbage throws UnreadableReply', () => {
@@ -692,18 +837,18 @@ test('parseReply: garbage throws UnreadableReply', () => {
   eq(err.message, 'AI gave an unreadable answer, try again.');
 });
 
-test('validateActions: bad shape and unknown op dropped, colors mapped', () => {
+test('validateActions: add - bad shape and unknown op dropped, colors mapped', () => {
   const r = validateActions([
     { op: 'add', shape: 'cube', color: 'red', count: 1 },
     { op: 'add', shape: 'banana', color: 'purple', count: 1 },
-    { op: 'move', shape: 'cube', color: 'red', count: 1 },
+    { op: 'fly', target: 'cube-1' },
     { op: 'add', shape: 'sphere', color: 'default', count: 2 },
   ]);
   eq(r.dropped, 2);
   eq(r.actions, [
-    { shape: 'cube', color: '#e53935', colorName: 'red', count: 1 },
-    { shape: 'sphere', color: undefined, colorName: 'default', count: 2 },
-  ].map((a) => ({ ...a })));
+    { op: 'add', shape: 'cube', color: '#e53935', colorName: 'red', count: 1 },
+    { op: 'add', shape: 'sphere', color: undefined, colorName: 'default', count: 2 },
+  ]);
 });
 
 test('validateActions: count clamped to 1-10, at most 10 objects per request', () => {
@@ -718,6 +863,85 @@ test('validateActions: count clamped to 1-10, at most 10 objects per request', (
   eq(r.actions.map((a) => a.count), [6, 4]);
   assert(r.capped, 'capped');
   eq(validateActions(undefined).actions, []);
+});
+
+test('validateActions: edits - targets, clamps and directions', () => {
+  const r = validateActions([
+    { op: 'color', target: 'cube-1', color: 'blue' },
+    { op: 'color', target: 'cube-1', color: 'pink' }, // not a palette color
+    { op: 'scale', target: 'selected', factor: 50 },
+    { op: 'scale', target: 'new:0', size: 0.01 },
+    { op: 'rotate', target: 'it', degrees: 90, direction: 'right' },
+    { op: 'rotate', target: 'it', degrees: 1000 },
+    { op: 'move', target: 'red cube', direction: 'up' },
+    { op: 'move', target: 'cube-1', direction: 'sideways' },
+    { op: 'move', target: 'cone-1', near: 'cylinder-1', side: 'on_top' },
+    { op: 'delete', target: 'all cube' },
+    { op: 'select', target: 'none' },
+    { op: 'orbit', direction: 'right' },
+    { op: 'undo' },
+  ]);
+  eq(r.dropped, 2);
+  eq(r.actions, [
+    { op: 'color', target: { ref: 'id', id: 'cube-1' }, color: '#1e88e5', colorName: 'blue' },
+    { op: 'scale', target: { ref: 'selected' }, factor: 10 },
+    { op: 'scale', target: { ref: 'new', index: 0 }, size: 0.1 },
+    { op: 'rotate', target: { ref: 'it' }, degrees: -90 },
+    { op: 'rotate', target: { ref: 'it' }, degrees: 360 },
+    { op: 'move', target: { ref: 'shape', shape: 'cube', color: 'red' }, direction: 'up', distance: 0.5 },
+    { op: 'move', target: { ref: 'id', id: 'cone-1' }, near: { ref: 'id', id: 'cylinder-1' }, side: 'on_top' },
+    { op: 'delete', target: { ref: 'all', shape: 'cube' } },
+    { op: 'select', target: null },
+    { op: 'orbit', degrees: -30 },
+    { op: 'undo' },
+  ]);
+});
+
+test('parseTargetRef: strings -> references', () => {
+  eq(parseTargetRef(undefined), { ref: 'it' });
+  eq(parseTargetRef('new:2'), { ref: 'new', index: 2 });
+  eq(parseTargetRef('heart-3'), { ref: 'id', id: 'heart-3' });
+  eq(parseTargetRef('green cone'), { ref: 'shape', shape: 'cone', color: 'green' });
+  eq(parseTargetRef('banana-1'), null);
+  eq(parseTargetRef('biggest sphere'), null);
+});
+
+test('planActions: "add a cube and make it red" colors the new cube', () => {
+  const { actions } = validateActions(parseSentence('add a cube and make it red'));
+  const { steps, error } = planActions(actions, { objects: [obj('sphere-1', 'sphere', '#1e88e5')], selectedId: 'sphere-1' });
+  eq(error, null);
+  eq(steps[0].ids, ['new#0']);
+  eq(steps[1].id, 'new#0');
+});
+
+test('planActions: missing targets stop the whole sentence', () => {
+  const empty = { objects: [], selectedId: null };
+  eq(planActions(validateActions(parseSentence('make it red')).actions, empty).error, "There's nothing to color yet.");
+  const scene = { objects: [obj('cube-1', 'cube', '#e53935')], selectedId: null };
+  const r = planActions(validateActions(parseSentence('add a sphere and delete the heart')).actions, scene);
+  eq(r.error, "I can't find the heart in the scene.");
+  eq(r.steps, []);
+  eq(planActions(validateActions(parseSentence('delete all cones')).actions, scene).error, "There's no cone to delete.");
+});
+
+test('planActions: select changes "it"; delete all; near targets', () => {
+  const scene = { objects: [obj('cube-1', 'cube', '#e53935'), obj('cube-2', 'cube', '#1e88e5'), obj('cylinder-1', 'cylinder', '#ffffff')], selectedId: null };
+  const s1 = planActions(validateActions(parseSentence('select the red cube and make it bigger')).actions, scene);
+  eq(s1.steps[1].id, 'cube-1');
+  const s2 = planActions(validateActions(parseSentence('delete all cubes')).actions, scene);
+  eq(s2.steps[0].ids, ['cube-1', 'cube-2']);
+  const s3 = planActions(validateActions([{ op: 'add', shape: 'cone', color: 'red', count: 1, near: 'cylinder-1', side: 'on_top' }]).actions, scene);
+  eq(s3.steps[0].nearId, 'cylinder-1');
+});
+
+test('describeAction: short chat lines', () => {
+  const lines = validateActions([
+    { op: 'add', shape: 'cube', color: 'red', count: 3 },
+    { op: 'rotate', target: 'it', degrees: 90, direction: 'left' },
+    { op: 'move', target: 'cube-2', direction: 'up', distance: 1 },
+    { op: 'undo' },
+  ]).actions.map(describeAction);
+  eq(lines, ['Add red cube ×3', 'Rotate it 90° left', 'Move cube-2 up 1', 'Undo']);
 });
 
 // ---------- mesh editing (meshMath) ----------
@@ -759,8 +983,131 @@ test('describeScene marks reshaped objects with one word, not their points', () 
   assert(line.startsWith('- cube-1: cube (reshaped), red'), line);
 });
 
+test('parser: "move it to the left", "a bit", and placing next to another object', () => {
+  eq(clause('move it to the left'), { op: 'move', target: 'it', direction: 'left', distance: 0.5 });
+  eq(clause('move the cube a bit to the right'), { op: 'move', target: 'cube', direction: 'right', distance: 0.5 });
+  eq(clause('move cube left of the heart'), { op: 'move', target: 'cube', near: 'heart', side: 'left' });
+  eq(clause('move it to the right side of the cone'), { op: 'move', target: 'it', near: 'cone', side: 'right' });
+  eq(clause('move next to heart on the right'), { op: 'move', target: 'it', near: 'heart', side: 'right' });
+  eq(clause('put the cone on top of the cylinder'), { op: 'move', target: 'cone', near: 'cylinder', side: 'on_top' });
+  eq(clause('move the sphere behind the cube'), { op: 'move', target: 'sphere', near: 'cube', side: 'behind' });
+  eq(parseSentence('ad a cube and make it red and move next to heart on the right').length, 3); // typo "ad"
+});
+
+test('parser: "put A cone on ..." is a NEW object; "put THE cone on ..." moves the existing one', () => {
+  eq(clause('put a red cone on top of the cylinder'), { op: 'add', shape: 'cone', color: 'red', count: 1, near: 'cylinder', side: 'on_top' });
+  eq(clause('place two cubes next to the heart on the left'), { op: 'add', shape: 'cube', color: 'default', count: 2, near: 'heart', side: 'left' });
+  eq(clause('add a ball behind the cube'), { op: 'add', shape: 'sphere', color: 'default', count: 1, near: 'cube', side: 'behind' });
+  eq(clause('put the red cone on top of the cylinder'), { op: 'move', target: 'red cone', near: 'cylinder', side: 'on_top' });
+});
+
+test('asksForNewObjects: only real "add" sentences may let the AI create objects', () => {
+  for (const yes of ['add a cube', 'ad a cube', 'put a red cone on top of the cylinder', 'line up three cubes in a row', 'make 3 cones', 'another one', 'duplicate it', 'stack two boxes']) {
+    assert(asksForNewObjects(yes), `should allow: ${yes}`);
+  }
+  for (const no of ['on the left i meant', 'move it to the left', 'no, the other side', 'make it red', 'put it next to the heart', 'make the biggest sphere green']) {
+    assert(!asksForNewObjects(no), `should block: ${no}`);
+  }
+});
+
+// ---------- AI switch: settings + fallback (fake fetch, no AI) ----------
+
+const memStore = (init = {}) => {
+  const m = { ...init };
+  return { getItem: (k) => m[k] ?? null, setItem: (k, v) => (m[k] = String(v)), m };
+};
+
+test('providers: defaults, save + load round trip, broken data ignored', () => {
+  const d = loadSettings(memStore());
+  eq(d.provider, 'claude-code');
+  eq(d.fallback, true);
+  eq(d.cfg.ollama, { url: 'http://localhost:11434', model: 'qwen3.5:4b' });
+  eq(PROVIDER_IDS, ['claude-code', 'ollama', 'lmstudio']);
+  const store = memStore();
+  const s = defaultSettings();
+  s.provider = 'ollama';
+  s.fallback = false;
+  s.cfg.lmstudio.model = 'my-model';
+  saveSettings(s, store);
+  eq(loadSettings(store), s);
+  const bad = memStore({ 'demo3d.ai': JSON.stringify({ provider: 'gpt', fallback: 'yes', cfg: { ollama: { url: 'javascript:alert(1)', model: '' } } }) });
+  eq(loadSettings(bad), defaultSettings());
+  eq(loadSettings(memStore({ 'demo3d.ai': '{not json' })), defaultSettings());
+  eq(loadSettings(null), defaultSettings()); // storage blocked
+});
+
+/** Fake fetch: `up` = providers that answer; records every URL it was asked for. */
+function fakeFetch(up) {
+  const calls = [];
+  const port = { 8787: 'claude-code', 11434: 'ollama', 1234: 'lmstudio' };
+  const fn = async (url, init) => {
+    calls.push(url);
+    const id = port[new URL(url).port];
+    if (!up.includes(id)) throw new TypeError('Failed to fetch');
+    const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const answer = { reply: `from ${id}`, actions: [] };
+    if (url.endsWith('/health')) return json({ ok: true, claude: true });
+    if (url.endsWith('/api/tags')) return json({ models: [{ name: 'qwen3.5:4b' }] });
+    if (url.endsWith('/v1/models')) return json({ data: [{ id: 'qwen3-4b' }] });
+    if (url.endsWith('/ai')) return json(answer);
+    if (url.endsWith('/api/chat')) return json({ message: { content: JSON.stringify(answer) } });
+    return json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
+  };
+  return { fn, calls };
+}
+const REQ = { scene: 'Scene: 0 objects.', text: 'hi', system: 's', examples: [], schema: {} };
+const settingsFor = (provider, fallback = true) => ({ ...defaultSettings(), provider, fallback });
+
+
+test('askWithFallback: the chosen provider answers first', async () => {
+  const f = fakeFetch(['claude-code', 'ollama', 'lmstudio']);
+  const r = await askWithFallback(settingsFor('ollama'), REQ, f.fn);
+  eq([r.provider, r.fellBack, r.result.message ?? null], ['ollama', false, null]);
+  eq(f.calls, ['http://localhost:11434/api/chat']);
+});
+
+test('askWithFallback: chosen offline -> next one that is up, in order', async () => {
+  const f = fakeFetch(['lmstudio']);
+  const r = await askWithFallback(settingsFor('claude-code'), REQ, f.fn);
+  eq([r.provider, r.fellBack], ['lmstudio', true]);
+  eq(f.calls, ['http://localhost:8787/ai', 'http://localhost:11434/api/tags', 'http://localhost:1234/v1/models', 'http://localhost:1234/v1/chat/completions']);
+});
+
+test('askWithFallback: fallback off -> only the chosen one, clear offline error', async () => {
+  const f = fakeFetch(['ollama']);
+  let err = null;
+  try {
+    await askWithFallback(settingsFor('lmstudio', false), REQ, f.fn);
+  } catch (e) {
+    err = e;
+  }
+  eq(err?.kind, 'offline');
+  eq(f.calls, ['http://localhost:1234/v1/chat/completions']);
+});
+
+test('askWithFallback: Esc (abort) stops at once, no fallback', async () => {
+  const f = fakeFetch(['ollama']);
+  const ctl = new AbortController();
+  ctl.abort();
+  let err = null;
+  try {
+    await askWithFallback(settingsFor('claude-code'), { ...REQ, signal: ctl.signal }, f.fn);
+  } catch (e) {
+    err = e;
+  }
+  eq(err?.kind, 'cancelled');
+  eq(f.calls, []);
+});
+
+test('health: green only when the bridge found claude', async () => {
+  const noClaude = async () => new Response(JSON.stringify({ ok: true, claude: false }), { status: 200 });
+  eq((await health('claude-code', { url: 'http://localhost:8787' }, noClaude)).ok, false);
+  eq((await health('ollama', { url: 'http://localhost:11434' }, fakeFetch(['ollama']).fn)).models, ['qwen3.5:4b']);
+});
+
 // ---------- report ----------
 
+await Promise.all(running);
 const list = document.getElementById('results');
 for (const r of results) {
   const li = document.createElement('li');

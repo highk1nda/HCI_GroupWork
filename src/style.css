@@ -625,7 +625,7 @@ button.source-option:hover:not(:disabled) {
   top: 66px;
   z-index: 2;
   width: 300px;
-  height: 360px;
+  height: 420px;
   max-height: calc(100% - 80px);
   min-height: 200px;
   padding: 12px 10px 10px;
@@ -659,21 +659,244 @@ button.source-option:hover:not(:disabled) {
   flex: 1;
 }
 
-.chat-dot {
-  width: 10px;
-  height: 10px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: #b5b3ab;
+/* ---------- AI switch (Claude / Ollama / LM Studio), top of the chat ---------- */
+.aips {
+  position: relative;
+  margin: 0 2px 8px;
 }
 
-.chat-dot[data-status='online'] {
+.aips-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aips-seg {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--card);
+}
+
+.aips-seg button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 4px;
+  border: 0;
+  border-right: 1px solid var(--border-soft);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.aips-seg button:last-child {
+  border-right: 0;
+}
+
+.aips-seg button:hover {
+  background: #f3f2ee;
+}
+
+.aips-seg button[aria-checked='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.aips.busy .aips-seg button {
+  cursor: progress;
+}
+
+.aips-seg button:focus-visible,
+.aips-gear:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.aips-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.aips-dot.ok {
   background: #43a047;
 }
 
-.chat-dot[data-status='thinking'] {
+.aips-dot.bad {
+  background: #fff;
+  border: 1.5px solid var(--faint);
+}
+
+.aips-dot.busy {
   background: #f9a825;
+  animation: aips-pulse 1s infinite ease-in-out;
+}
+
+@keyframes aips-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.aips-gear {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.aips-gear:hover,
+.aips-gear[aria-expanded='true'] {
+  background: #f3f2ee;
+  color: var(--ink);
+}
+
+.aips-status {
+  min-height: 16px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.aips-status[data-state='ok'] {
+  color: #2e7d32;
+}
+
+.aips-status[data-state='busy'] {
+  color: #9a6700;
+}
+
+.aips-pop {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  padding: 12px;
+  background: var(--card);
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  font-size: 12.5px;
+}
+
+.aips-pop h4 {
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.aips-pop .aips-sub {
+  margin: 1px 0 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.aips-pop label {
+  display: block;
+  margin: 8px 0 3px;
+  font-weight: 650;
+  font-size: 12px;
+}
+
+.aips-pop input[type='text'] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1.5px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.aips-pop input[type='text']:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.aips-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.aips-btn {
+  padding: 5px 10px;
+  border: 1.5px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.aips-btn.ghost {
+  background: var(--card);
+  color: var(--accent);
+}
+
+.aips-result {
+  min-height: 0;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.aips-result:empty {
+  display: none;
+}
+
+.aips-result.ok {
+  color: #2e7d32;
+}
+
+.aips-result.bad {
+  color: #c62828;
+}
+
+.aips-hint {
+  margin: 8px 0 0;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: #f3f2ee;
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.aips-pop label.aips-check {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font-weight: 400;
+  margin-top: 10px;
+}
+
+.path-tag {
+  margin: 2px 0 0 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+.path-tag.claude-code {
+  color: #b5562c;
 }
 
 .chat-collapse {

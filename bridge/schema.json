@@ -1,0 +1,31 @@
+{
+  "type": "object",
+  "properties": {
+    "reply": { "type": "string" },
+    "actions": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "op": { "enum": ["add", "color", "scale", "rotate", "move", "delete", "select", "focus", "zoom", "orbit", "undo", "redo", "save", "clear"] },
+          "shape": { "enum": ["cube", "sphere", "cone", "cylinder", "rod", "heart"] },
+          "color": { "enum": ["red", "orange", "yellow", "green", "blue", "purple", "white", "black", "default"] },
+          "count": { "type": "integer", "minimum": 1, "maximum": 10 },
+          "target": { "type": "string" },
+          "factor": { "type": "number" },
+          "size": { "type": "number" },
+          "degrees": { "type": "number" },
+          "direction": { "enum": ["left", "right", "up", "down", "forward", "back", "in", "out"] },
+          "distance": { "type": "number" },
+          "near": { "type": "string" },
+          "side": { "enum": ["left", "right", "front", "behind", "on_top"] }
+        },
+        "required": ["op"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["reply", "actions"],
+  "additionalProperties": false
+}
