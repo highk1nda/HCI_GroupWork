@@ -152,6 +152,6 @@ Distances are divided by hand size (wrist to middle-finger knuckle), so the same
 - Two hands overlapping can swap the left and right labels.
 - Hands held in the air for a long time cause fatigue ("gorilla arm"), hence the short, relative gestures.
 
-## 9. AI use statement (to adapt)
+## 9. AI use statement
 
 AI assistants (Claude, GitHub Copilot) were used to draft the gesture-detection code and these notes. I reviewed the code, tested it on the webcam, tuned the thresholds myself and can explain each function.
