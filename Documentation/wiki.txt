@@ -238,3 +238,22 @@ an edge to select it.
 
 
 Logged by Zura
+
+1. What
+voice.js now uses Chrome's on-device speech recognition instead of the cloud version.
+
+2. Why
+Privacy: audio no longer goes to Google, and nothing is recorded or saved.
+
+3. Details
+- Uses processLocally; checks the language pack and downloads it once if needed
+- Never falls back to the cloud. If on-device isn't possible, it reports an error
+- Needs Chrome 139+. On older browsers the mic is hidden
+- Same exports as before, so chatPanel.js and inputMode.js are unchanged
+- Optional clip saving exists behind CLIP_MODE (default off)
+
+4. Tested
+- Works with Wi-Fi off (confirms on-device)
+- Spoken phrase appears as a bubble in the chat panel and is passed to runAI()
+- Not tested: AI replies (LM Studio wasn't running on my machine)
+Logged by Thobeka
