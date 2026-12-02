@@ -32,7 +32,7 @@ This file explains how to use the three main gestures: **pinch to move**, **two-
 **What it does:** the selected object follows your hand, like picking it up between two fingers.
 
 **How to use it**
-1. Select the object first: point at it with your index finger until it highlights, then pinch or hold still. You can also say "move this" while pointing.
+1. Select the object first: use the mouse to select it, then pinch or hold still.
 2. **Touch the thumb tip to the index fingertip.** Keep the other fingers relaxed. The label shows **"Move"** and the object highlights.
 3. **Move your hand.** The object moves relative to where you started pinching.
    - Left and right move it sideways.
@@ -88,8 +88,8 @@ Both uses share the same gesture, so the **selection state decides** what happen
 **What it does:** you "grab the world" and turn it, like dragging with the mouse.
 
 **How to use it**
-1. **Close your hand into a fist** (all fingers curled, thumb tucked). The label shows **"Orbit"** and the skeleton overlay changes colour.
-2. **Move the fist.**
+1. **Close one of your hands into a fist** (all fingers curled, thumb tucked) and **leave the other hand open**. The label shows **"Orbit"** and the skeleton overlay changes colour.
+2. **Move the open hand.**
    - Move **right**, the scene turns right.
    - Move **left**, the scene turns left.
    - Move **up or down**, the view tilts up or down. The tilt is limited (about ±80°), so the camera never flips over.
@@ -152,6 +152,6 @@ Distances are divided by hand size (wrist to middle-finger knuckle), so the same
 - Two hands overlapping can swap the left and right labels.
 - Hands held in the air for a long time cause fatigue ("gorilla arm"), hence the short, relative gestures.
 
-## 9. AI use statement (to adapt)
+## 9. AI use statement
 
 AI assistants (Claude, GitHub Copilot) were used to draft the gesture-detection code and these notes. I reviewed the code, tested it on the webcam, tuned the thresholds myself and can explain each function.
