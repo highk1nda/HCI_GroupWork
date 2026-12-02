@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS = {
   pinchEnter: 0.20, // enter pinch below this thumb-index distance / palm size
   pinchExit: 0.30, // exit pinch above this hysteresis threshold
   twoHandPinchExit: 0.45, // wider tolerance for recognizing a bilateral pinch
+  pinchIndexMin: 0.30, // Minimum index extension for pinch
   fingerExtended: 0.75, // tip-to-MCP ratio for an extended finger
   fingerCurled: 0.55, // tip-to-MCP ratio for a curled finger
   fingerStraightAngle: 145, // PIP angle for an extended finger
@@ -211,6 +212,7 @@ export function parseGestures(text) {
     pinchEnter: num(s.pinchEnter, 0.05, 1, DEFAULT_SETTINGS.pinchEnter),
     pinchExit: num(s.pinchExit, 0.05, 1.5, DEFAULT_SETTINGS.pinchExit),
     twoHandPinchExit: num(s.twoHandPinchExit, 0.05, 1.5, DEFAULT_SETTINGS.twoHandPinchExit),
+    pinchIndexMin: num(s.pinchIndexMin, 0.05, 0.8, DEFAULT_SETTINGS.pinchIndexMin),
     fingerExtended: num(s.fingerExtended, 0.2, 2, DEFAULT_SETTINGS.fingerExtended),
     fingerCurled: num(s.fingerCurled, 0.2, 2, DEFAULT_SETTINGS.fingerCurled),
     fingerStraightAngle: num(s.fingerStraightAngle, 90, 180, DEFAULT_SETTINGS.fingerStraightAngle),
