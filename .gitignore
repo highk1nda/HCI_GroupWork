@@ -6,3 +6,6 @@ keystrokes.log
 # local Claude Code settings
 .claude/*
 plan_folders/*
+
+# Python cache
+__pycache__/

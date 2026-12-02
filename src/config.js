@@ -6,13 +6,8 @@ export const FEATURES = {
   camera: true, // Cam mode: camera preview + hand skeleton
   gestures: true, // Hand settings: record poses / motions and recognize them
   vdoNinja: true, // Accept VDO.Ninja view links as camera sources // VDO.Ninja as a video source in the camera picker
-  ai: true, // AI assistant chat panel (LM Studio)
+  ai: true, // AI assistant chat panel (premade commands + Claude / Ollama / LM Studio)
 };
 
-// LM Studio's OpenAI-compatible server. `model` must be the exact id from
-// http://localhost:1234/v1/models (open it in the browser and copy the "id").
-export const AI_CONFIG = {
-  baseUrl: 'http://localhost:1234/v1',
-  model: 'qwen3-4b',
-  timeoutMs: 15000,
-};
+// Which AI answers (Claude / Ollama / LM Studio), their addresses and models are chosen in the
+// chat panel's switch and saved in localStorage 'demo3d.ai'. Defaults: src/ai/providers.js.
