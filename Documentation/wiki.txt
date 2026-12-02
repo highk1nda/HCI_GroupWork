@@ -294,3 +294,64 @@ Movement of the camera.
 Pop up to take a rest after doing a lot of work.
 
 Logged by Nauris
+
+
+Group:
+
+Implementation:
+
+These past 2 weeks we worked on implementation. Anton as a leader decided the tasks and then afterwards everyone had to choose which one to do and complete it.
+
+The tasks were:
+
+Person 1: Camera + multi-object editing
+VDO.Ninja: phone as a wireless camera (for ppl that want to use their phone as a camera, its free low latency)
+Shift select: several objects selected and highlighted at once
+Object grouping: Group / Ungroup as an undoable command (probably need new UI components for these buttons, right click might be good)
+
+Person 2: Hands
+basically think what gestures can actually help and how to make it seamless
+Better detection: smoothing, confidence thresholds, light and distance tests
+Gestures: tune/adjust the recorded poses(hand positions)
+What gestures can do: pinch to grab and move a shape, two hands to scale, open hand to release, hand cursor in the scene (just think what else can gestures do and how it can actually help)
+
+Person 3: AI (Anton preferably)
+Read the scene: test the text snapshot (json file thing) with the real model, later a screenshot for a improved model
+Self-hosted vs subscription API, one app that can talk to LM Studio or a Claude API, I did try it once on my other project it's possible to use your subscription with out paying extra on credits. + that might run faster than using selfhosted LLM
+Would be cool to choose a good perfomance LM if you pay
+
+Person 4: Mic + colors, AI (Whisper)
+Chrome Web Speech, live: user talks -> stops -> final phrase goes to llm (depends on Person 3, so for now just save it in mp3 maybe)
+Option 1: Chrome on-device recognition via chome build in feature
+Option 2: Whisper.cpp + VAD (recording cut into pieces, each sent to Whisper) downside takes PC GPU but accurate.
+
+Person 5: Geometry editing
+Edit polygons / edges: select vertices or edges and move them, as undoable commands
+Edge smoothness: sharp vs soft edges (flat / smooth shading, crease angle)
+
+
+After decission these were the roles:
+person 1 Nauris 
+person 2 Daniel 
+person 3 Anton 
+person 4 Thobeka 
+person 5 Zura
+
+We had a meeting before implementing these parts to discuss in detail how it should look like. 
+And also to ask questions if something was not understandable.
+After the meeting everyone implemented their parts.
+
+There were some bugs while testing but they were sorted out.
+
+First tests with users (friends):
+
+Zura, Nauris and Daniel gave the program to friends to test them out. Afterwards they gave them a form which was created by Daniel to rate our program in different categories.
+
+Nauris also checked accuracy by given user tasks (place a cube) for each inpuit, and the tasks were done 3 times with each input. 
+
+These results were put in 2nd presentation of our project.
+
+Next week: Fix bugs and add small features which were discussed in previous meetings, evaluation part.
+Improvements: Not to overwork ourseleves so we have rest aswell.
+
+Logged by Nauris
