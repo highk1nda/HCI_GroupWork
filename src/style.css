@@ -1804,3 +1804,90 @@ button.source-option:hover:not(:disabled) {
   color: #0d3f86;
   font-weight: 600;
 }
+
+
+/* =========================================
+   VIRTUAL HAND MOUSE
+   ========================================= */
+
+/* Virtual cursor controlled by hand gestures */
+.hand-cursor {
+  position: absolute;
+  z-index: 31;
+
+  width: 24px;
+  height: 24px;
+
+  transform: translate(-50%, -50%);
+
+  border: 3px solid #1e6fe0;
+  border-radius: 50%;
+
+  background: rgba(255, 255, 255, 0.65);
+
+  box-shadow:
+    0 0 0 2px #fff,
+    0 2px 6px rgba(0, 0, 0, 0.25);
+
+  pointer-events: none;
+}
+
+/* Hide the cursor when no gesture is detected */
+.hand-cursor[hidden] {
+  display: none;
+}
+
+/* Green cursor when Select gesture is detected */
+.hand-cursor.selecting {
+  background: rgba(67, 160, 71, 0.4);
+  border-color: #2e7d32;
+}
+
+/* Virtual Mouse section in Hand settings */
+.hs-cursor {
+  border: 1.5px solid var(--accent);
+  background: var(--accent-soft);
+
+  padding: 10px;
+  border-radius: 10px;
+}
+
+
+
+/* =========================================
+   TWO-HAND VIRTUAL MOUSE UPGRADE
+   ========================================= */
+
+/* Allow the virtual cursor to move across the entire app */
+.hand-cursor {
+  position: fixed;
+  z-index: 9999;
+}
+
+/* Highlight the virtual cursor over clickable controls */
+.hand-cursor.over-control {
+  box-shadow: 0 0 0 4px rgba(30, 111, 224, 0.2);
+}
+
+/* Orange cursor when performing Right Click */
+.hand-cursor.right-clicking {
+  border-color: #e67e22;
+  background: rgba(230, 126, 34, 0.35);
+}
+
+/* Highlight controls hovered by the virtual mouse */
+button.hand-hover:not(:disabled),
+a.hand-hover,
+input.hand-hover:not(:disabled),
+select.hand-hover:not(:disabled),
+textarea.hand-hover:not(:disabled),
+[role="button"].hand-hover,
+label.hand-hover {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Make hovered colors slightly larger */
+.swatch.hand-hover {
+  transform: scale(1.16);
+}

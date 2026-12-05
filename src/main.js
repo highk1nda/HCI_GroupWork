@@ -14,6 +14,7 @@ import { initInputMode } from './ui/inputMode.js';
 import { initShortcuts } from './input/mouseKeyboard.js';
 import * as gestureStore from './input/gestures/store.js';
 import * as recognizer from './input/gestures/recognizer.js';
+import * as handCursor from './input/gestures/handCursor.js';
 import { initHandSettings } from './ui/handSettings.js';
 import { initGestureOverlay } from './ui/gestureOverlay.js';
 import { initChatPanel } from './ui/chatPanel.js';
@@ -37,9 +38,21 @@ initEditMode();
 initEditPanel();
 
 // Gestures: every camera frame goes to the recognizer (or the recorder while recording)
+
 gestureStore.initStore();
+
+// Initialize the virtual hand mouse.
+handCursor.initHandCursor();
+
+// Process hand movements for the virtual cursor.
+camera.onHandsFrame(handCursor.onFrame);
+
+// Existing gesture recognition.
 camera.onHandsFrame(recognizer.onFrame);
+
+// Existing hand settings.
 initHandSettings();
+
 initGestureOverlay();
 
 // Zoom bar: − / + buttons and the wheel both update the %

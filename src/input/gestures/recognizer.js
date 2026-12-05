@@ -4,6 +4,7 @@ import * as objects from '../../scene/objects.js';
 import * as selection from '../../scene/selection.js';
 import { cloneTransform, sameTransform } from '../../types.js';
 import * as recorder from './recorder.js';
+import { isControlling as handCursorControlling } from './handCursor.js';
 import * as store from './store.js';
 import {
   poseFeatures,
@@ -125,6 +126,26 @@ export function onFrame(hands, t) {
     return;
   }
   if (recorder.isRecording()) return recorder.feed(smoothed, t);
+
+// The virtual cursor owns pointing and selection gestures.
+// Prevent other gesture commands from firing at the same time.
+
+if (handCursorControlling() && !suppressed) {
+  finishSemanticControl();
+
+  poseTrigger.reset();
+  motionTrigger.reset();
+  poseDebouncer.reset();
+  semanticDebouncer.reset();
+
+  follow = null;
+  motions.clear();
+
+  prev = null;
+  return;
+}
+
+
   if (!FEATURES.gestures) return;
 
   // still or moving? (smoothed, with a gap between the two limits so it doesn't flicker)
