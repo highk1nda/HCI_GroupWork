@@ -4,11 +4,15 @@ import * as camera from '../input/camera.js';
 import { FEATURES } from '../config.js';
 import { toast } from './statusBar.js';
 import { openChat, setSpacePushToTalk } from './chatPanel.js';
+//usesCamera — determines whether the selected mode requires the camera. usesMic — determines whether the selected mode requires the microphone.
+const usesCamera = id => id === 'cam' || id === 'both';
+const usesMic = id => id === 'mic' || id === 'both';
 
 /**
  * Input group: Mouse and keyboard always works. Cam opens the camera source picker.
  * Mic opens the AI chat and turns on Space push-to-talk (needs FEATURES.voice + .ai).
- * Mic + cam ("Both") is still a dummy. Each mode's start() resolves true when ready.
+ * Mic + cam ("Both") enables voice commands and camera hand tracking simultaneously.
+ * Each mode's start() resolves true when ready.
  */
 const MODES = [
   { id: 'mk', label: 'M+K', title: 'Mouse and keyboard', enabled: () => true, start: async () => true },
@@ -29,9 +33,43 @@ const MODES = [
       return true;
     },
   },
-  { id: 'cam', label: 'Cam', title: 'Webcam hand tracking', enabled: () => FEATURES.camera, start: () => camera.start() },
-  // dummy until Mic + cam is designed (voice acting on what the hands do)
-  { id: 'both', label: 'Both', title: 'Mic and cam', enabled: () => false, start: async () => toast('Mic + webcam mode coming soon') },
+  /** Enables the Both button.
+   * Checks whether speech recognition is supported.
+   * Starts the camera if it is not already running.
+   * Opens the AI assistant for voice commands.
+   * Keeps an already connected camera running.
+  */
+
+  //prevents the camera selection window from unnecessarily opening when switching from Both to Cam.
+  {
+    id: 'cam',
+    label: 'Cam',
+    title: 'Webcam hand tracking',
+    enabled: () => FEATURES.camera,
+    start: async () => {
+      return camera.isActive() ? true : await camera.start();
+    },
+  },
+  { id: 'both',
+    label: 'Both',
+    title: 'Microphone and camera together',
+    enabled: () => FEATURES.voice && FEATURES.ai && FEATURES.camera,
+    start: async () => {
+      if (!voice.isSupported()) {
+        toast('Speech recognition is not supported');
+        return false;
+      }
+
+      if (!camera.isActive()) {
+        if (!(await camera.start())) return false;
+      }
+
+      openChat();
+      toast('Both mode: use hand gestures and hold Space to speak');
+
+      return true;
+    },
+  },
 ];
 
 let current = 'mk'; // active mode id
@@ -47,7 +85,13 @@ export async function activateMode(id) {
     await mode.start(); // dummy: shows its toast
     return false;
   }
-  if (mode.id === current && mode.id !== 'cam') return true;
+  //allows to click Cam or Both again to change your camera source.
+  if (mode.id === current) {
+    if (usesCamera(id)) {
+      return await camera.start();
+    }
+    return true;
+  }
   if (await mode.start()) {
     select(mode.id);
     return true;
@@ -71,8 +115,15 @@ export function initInputMode() {
 
   // Highlight the active mode; leaving Cam stops the camera, leaving Mic stops Space push-to-talk
   select = (id) => {
-    if (current === 'cam' && id !== 'cam') camera.stop();
-    if (current === 'mic' && id !== 'mic') setSpacePushToTalk(false);
+    if (usesCamera(current) && !usesCamera(id)) {
+    camera.stop();
+    }
+
+    if (usesMic(current) && !usesMic(id)) {
+    voice.stopListening();
+    }
+
+    setSpacePushToTalk(usesMic(id));
     current = id;
     for (const { btn, mode } of buttons) {
       btn.classList.toggle('active', mode.id === current);
@@ -82,7 +133,13 @@ export function initInputMode() {
   select(current);
 
   // Camera stopped by itself (error, unplugged): fall back to Mouse + keyboard
-  camera.onCameraEnd(() => select('mk'));
+  camera.onCameraEnd(() => {
+    if (current === 'both') {
+      select('mic');
+    } else if (current === 'cam') {
+      select('mk');
+    }
+  });
 
   // Mic / webcam option panel in the workspace corner: greyed dummy for now
   document.getElementById('option-panel').addEventListener('click', () => toast('Mic / webcam options coming soon'));
