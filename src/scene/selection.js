@@ -298,19 +298,99 @@ function initPicking() {
   });
 
   // Open the object context menu with right-click.
-  el.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
+  
+  // Right-click menu opens only after a short RMB click.
+  // Holding RMB or dragging the camera will not open it.
+
+  let rightPress = null;
+
+  const RIGHT_CLICK_MAX_MS = 350;
+  const RIGHT_CLICK_MOVE_PX = 5;
+
+  // Remember when RMB is pressed.
+  el.addEventListener('pointerdown', (e) => {
+    if (paused || e.button !== 2) return;
+
+    rightPress = {
+      x: e.clientX,
+      y: e.clientY,
+      startTime: performance.now(),
+      moved: false
+    };
+  });
+
+  // Detect camera movement while holding RMB.
+  el.addEventListener('pointermove', (e) => {
+    if (!rightPress) return;
+
+    const distance = Math.hypot(
+      e.clientX - rightPress.x,
+      e.clientY - rightPress.y
+    );
+
+    if (distance > RIGHT_CLICK_MOVE_PX) {
+      rightPress.moved = true;
+    }
+  });
+
+  // Open the menu only when RMB is released quickly.
+  window.addEventListener('pointerup', (e) => {
+    if (e.button !== 2 || !rightPress) return;
+
+    const press = rightPress;
+    rightPress = null;
+
     if (paused) return;
+
+    const duration = performance.now() - press.startTime;
+
+    const distance = Math.hypot(
+      e.clientX - press.x,
+      e.clientY - press.y
+    );
+
+    const bounds = el.getBoundingClientRect();
+
+    const insideCanvas =
+      e.clientX >= bounds.left &&
+      e.clientX <= bounds.right &&
+      e.clientY >= bounds.top &&
+      e.clientY <= bounds.bottom;
+
+    // Ignore long holds, drags and releases outside the canvas.
+    if (
+      duration > RIGHT_CLICK_MAX_MS ||
+      press.moved ||
+      distance > RIGHT_CLICK_MOVE_PX ||
+      !insideCanvas
+    ) {
+      return;
+    }
 
     const id = pick(e);
 
-    // Preserve multiple selection when right-clicking a selected object.
+    // Keep multi-selection when clicking a selected object.
     if (id && !selectedIds.has(id)) {
       set(id);
     }
 
     onRightClick(e.clientX, e.clientY);
   });
+
+  // Cancel unfinished right-clicks.
+  window.addEventListener('pointercancel', () => {
+    rightPress = null;
+  });
+
+  window.addEventListener('blur', () => {
+    rightPress = null;
+  });
+
+  // Prevent the browser's default right-click menu.
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
 
   el.addEventListener('pointermove', (e) => {
     if (paused || e.buttons || gizmo.dragging) return;
