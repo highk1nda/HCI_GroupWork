@@ -3,10 +3,10 @@ import { initViewport, onZoomChange, zoomBy } from './scene/viewport.js';
 import { initSelection, onSelectionChange, getMode, get as getSelected, getAll as getSelectedAll } from './scene/selection.js';
 import * as objects from './scene/objects.js';
 import { history } from './commands/history.js';
-import { dispatch } from './intents/dispatcher.js';
+import { dispatch, canPaste } from './intents/dispatcher.js';
 import * as save from './storage/save.js';
 import * as camera from './input/camera.js';
-import { initStatusBar, setBaseStatus, flashStatus, setZoom } from './ui/statusBar.js';
+import { initStatusBar, setBaseStatus, setShortcutHints, flashStatus, setZoom } from './ui/statusBar.js';
 import { initToolbar } from './ui/toolbar.js';
 import { initPalette } from './ui/palette.js';
 import { initHistoryPanel } from './ui/historyPanel.js';
@@ -60,29 +60,210 @@ onZoomChange(setZoom);
 document.getElementById('zoom-in').addEventListener('click', () => zoomBy(1 / 1.25));
 document.getElementById('zoom-out').addEventListener('click', () => zoomBy(1.25));
 
-// Status text: selection + gizmo mode (the mockup has no mode buttons, so W/E/R is shown here)
+
+/*
+ * Bottom status bar:
+ * Display the available shortcuts depending on
+ * object selection, input mode, and edit mode.
+ */
 const refreshStatus = () => {
   const id = getSelected();
-  const mode = `Gizmo: ${MODE_NAMES[getMode()]} · W move · E rotate · R scale`;
   const count = getSelectedAll().length;
+  const mode = getMode();
+  const inEditMode = isEditing();
 
-  if (isEditing()) {
-    return setBaseStatus(`Editing ${editing()} · click points to reshape · O soft drag · Ctrl+Z undo · Tab / Esc done`);
+  // Detect whether microphone input is enabled.
+  const currentModeButton = document.querySelector(
+    '#input-buttons .input-btn.active'
+  );
+
+  const micActive = ['Mic', 'Both'].includes(
+    currentModeButton?.textContent?.trim()
+  );
+
+  // Shortcuts available throughout the application.
+  const global = [
+    ...(!inEditMode ? [
+      { key: '1', action: 'Cube' },
+      { key: '2', action: 'Sphere' },
+      { key: '3', action: 'Cone' },
+      { key: '4', action: 'Cylinder' },
+      { key: '5', action: 'Rod' },
+      { key: '6', action: 'Heart' },
+    ] : []),
+
+    {
+      key: 'Ctrl+Z',
+      action: 'Undo',
+      enabled: history.canUndo
+    },
+    {
+      key: 'Ctrl+Y / Ctrl+Shift+Z',
+      action: 'Redo',
+      enabled: history.canRedo
+    },
+    { key: 'Ctrl+S', action: 'Save' },
+    {
+      key: 'Ctrl+V',
+      action: 'Paste',
+      enabled: canPaste()
+    },
+    { key: '/', action: 'Chat' },
+
+    ...(micActive
+      ? [{ key: 'Space', action: 'Hold to talk' }]
+      : []),
+  ];
+
+  // Mouse controls for the 3D workspace.
+  const view = [
+    { key: 'LMB', action: 'Select object' },
+    { key: 'LMB drag', action: 'Rotate view' },
+    { key: 'RMB drag', action: 'Move camera' },
+    { key: 'Wheel', action: 'Zoom' },
+    { key: 'Quick RMB', action: 'Context menu' },
+  ];
+
+  // Object transformation shortcuts.
+  const gizmo = [
+    {
+      key: 'W',
+      action: 'Move',
+      active: mode === 'translate'
+    },
+    {
+      key: 'E',
+      action: 'Rotate',
+      active: mode === 'rotate'
+    },
+    {
+      key: 'R',
+      action: 'Scale',
+      active: mode === 'scale'
+    },
+  ];
+
+  let actions = [];
+
+  // EDIT SHAPE MODE
+  if (inEditMode) {
+    setBaseStatus(
+      `Editing ${editing()} · Gizmo: ${MODE_NAMES[mode]}`
+    );
+
+    actions = [
+      ...gizmo,
+      { key: 'LMB', action: 'Select point' },
+      {
+        key: 'Ctrl/Shift+LMB',
+        action: 'Multi-select points'
+      },
+      { key: 'A', action: 'Select all points' },
+      { key: 'O', action: 'Soft drag' },
+      { key: 'Tab / Esc', action: 'Finish editing' },
+    ];
   }
 
-  setBaseStatus(count > 1
-    ? `Selected ${count} objects · W move · E rotate · R scale · Ctrl+C/X/V · Del delete`
-    : id
-      ? `Selected ${id} · ${mode} · F focus · Del delete`
-      : `Nothing selected · click an object · ${mode}`);
+  // ONE OR MORE OBJECTS SELECTED
+  else if (count > 0) {
+    setBaseStatus(
+      count > 1
+        ? `Selected ${count} objects · Gizmo: ${MODE_NAMES[mode]}`
+        : `Selected ${id} · Gizmo: ${MODE_NAMES[mode]}`
+    );
+
+    actions = [
+      ...gizmo,
+      {
+        key: 'F',
+        action: count > 1
+          ? 'Focus last selected'
+          : 'Focus object'
+      },
+
+      ...(count === 1
+        ? [{
+            key: 'Tab',
+            action: 'Edit shape (canvas focused)'
+          }]
+        : []),
+
+      { key: 'Ctrl+C', action: 'Copy' },
+      { key: 'Ctrl+X', action: 'Cut' },
+      { key: 'Del / Backspace', action: 'Delete' },
+      { key: 'Esc', action: 'Deselect' },
+      { key: 'Ctrl+LMB', action: 'Multi-select' },
+    ];
+  }
+
+  // NOTHING SELECTED
+  else {
+    setBaseStatus(
+      'Nothing selected · Click an object or press 1–6 to add a model'
+    );
+  }
+
+  // Display the shortcut groups in the bottom bar.
+  setShortcutHints([
+    {
+      label: 'General',
+      items: global
+    },
+    {
+      label: inEditMode
+        ? 'Edit shape'
+        : count > 0
+          ? 'Selected'
+          : 'View',
+      items: actions.length ? actions : view
+    },
+
+    ...(actions.length
+      ? [{ label: 'View', items: view }]
+      : []),
+  ]);
 };
+
+// Update when the selected object changes.
 onSelectionChange(refreshStatus);
+
+// Update when edit mode changes.
 onEditModeChange(refreshStatus);
+
+// Display initial shortcuts.
 refreshStatus();
 
+// Refresh Paste after copying or cutting an object.
+window.addEventListener('keyup', refreshStatus);
+
+// Refresh when the context menu is used.
+document.getElementById('object-context-menu')
+  ?.addEventListener('click', refreshStatus);
+
+// Update the microphone shortcuts after changing input mode.
+const modeRow = document.getElementById('input-buttons');
+
+if (modeRow) {
+  new MutationObserver(refreshStatus).observe(modeRow, {
+    attributes: true,
+    subtree: true,
+    attributeFilter: ['aria-checked'],
+  });
+}
+
+
+
 history.onChange(({ kind, command }) => {
-  if (kind === 'undo') flashStatus(`Undid: ${command.label}`);
-  if (kind === 'redo') flashStatus(`Redid: ${command.label}`);
+  if (kind === 'undo') {
+    flashStatus(`Undid: ${command.label}`);
+  }
+
+  if (kind === 'redo') {
+    flashStatus(`Redid: ${command.label}`);
+  }
+
+  // Refresh available shortcuts after every history change.
+  refreshStatus();
 });
 
 // Empty-scene start hint

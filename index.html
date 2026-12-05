@@ -166,14 +166,30 @@
 
       </main>
 
+      
       <footer class="card statusbar">
-        <span id="status-text" class="status-text"></span>
+        <div class="status-details">
+          <span
+            id="status-text"
+            class="status-text"
+            role="status"
+            aria-live="polite"
+          ></span>
+
+          <div
+            id="shortcut-hints"
+            class="shortcut-hints"
+            aria-label="Keyboard and mouse shortcuts"
+          ></div>
+        </div>
+
         <div class="zoom">
           <output id="zoom-value" aria-label="Zoom level">100%</output>
           <button id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
           <button id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
         </div>
       </footer>
+
     </div>
 
     <dialog class="card cam-dialog" id="cam-dialog" aria-label="Camera source"></dialog>
