@@ -27,8 +27,15 @@ export function initGestureOverlay() {
     drawHoldRing(ctx, canvas.width, canvas.height, handsCenter(u.hands), u.pose.progress, shapeImage(u.pose.key));
   });
 }
-
-const FOLLOW_LABELS = { zoomIn: 'Zoom follows your hands', zoomOut: 'Zoom follows your hands', orbit: 'Orbit follows your hand' };
+//The camera preview will now show different messages based on the detected gesture.
+const FOLLOW_LABELS = {
+  move: 'Pinch: move X / Y / Z',
+  scale: 'Two-hand pinch: scale',
+  zoom: 'Two-hand pinch: zoom',
+  zoomIn: 'Zoom follows your hands',
+  zoomOut: 'Zoom follows your hands',
+  orbit: 'Orbit follows your hand',
+};
 
 /** A pill at the bottom of the preview: "the camera is following your hands". */
 function drawBadge(ctx, canvas, text) {

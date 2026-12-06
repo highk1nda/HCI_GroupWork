@@ -12,6 +12,7 @@ import {
   handSpread,
   wristCenter,
   palmCenter,
+  palmSize,
   HandLandmarkSmoother,
   classifyHands,
   movedTransform,
@@ -307,13 +308,16 @@ function getControlHands(action, classified, hands) {
 function beginSemanticControl(action, id, hands) {
   if (action === 'move' && id && objects.has(id)) {
     const data = objects.toData(id);
+    //records hand's initial size when you begin pinching
     semanticControl = {
       action,
       id,
       before: cloneTransform(data),
       last: cloneTransform(data),
       origin: wristCenter(hands),
+      originPalmSize: palmSize(hands),
     };
+
   } else if (action === 'scale' && id && objects.has(id)) {
     const data = objects.toData(id);
     semanticControl = {
@@ -335,11 +339,31 @@ function beginSemanticControl(action, id, hands) {
 function updateSceneFromGesture(hands, settings) {
   const state = semanticControl;
   if (!state || !hands.length) return;
+  
   if (state.action === 'move' && state.id && objects.has(state.id)) {
+    // Current hand position.
     const center = wristCenter(hands);
-    const after = movedTransform(state.before, state.origin, center, settings.movePerScreen);
+
+    // Estimate movement toward or away from the camera.
+    const currentPalmSize = palmSize(hands);
+
+    const depthRatio = state.originPalmSize > 0
+      ? currentPalmSize / state.originPalmSize
+      : 1;
+
+    // Calculate X, Y, and Z movement.
+    const after = movedTransform(
+      state.before,
+      state.origin,
+      center,
+      settings.movePerScreen,
+      depthRatio
+    );
+
+    // Update the object's position.
     objects.apply(state.id, after);
     state.last = after;
+
   } else if (state.action === 'scale' && state.id && objects.has(state.id)) {
     const spread = handSpread(hands);
     const ratio = state.spread > 0 ? spread / state.spread : 1;

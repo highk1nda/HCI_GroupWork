@@ -189,17 +189,52 @@ export function handSpread(hands) {
   return dist(a.points[0], b.points[0]) / palmSize(hands);
 }
 
-/** Return a relative XZ-plane object transform from the pinch clutch origin. */
-export function movedTransform(before, origin, center, sensitivity) {
+
+/**
+ * Move an object along X, Y, and Z using a pinch gesture.
+ *
+ * X: Move hand left/right.
+ * Y: Move hand up/down.
+ * Z: Move hand closer/farther from camera.
+ */
+export function movedTransform(
+  before,
+  origin,
+  center,
+  sensitivity,
+  depthRatio = 1
+) {
+  // Estimate hand depth from its apparent size.
+  const depth =
+    Number.isFinite(depthRatio) && depthRatio > 0
+      ? Math.max(-0.75, Math.min(0.75, Math.log(depthRatio)))
+      : 0;
+
+  // Ignore tiny depth movements to reduce jitter.
+  const deadZone = 0.075;
+
+  const depthAfterDeadZone =
+    Math.sign(depth) *
+    Math.max(0, Math.abs(depth) - deadZone);
+
   return {
     ...before,
     position: [
-      before.position[0] + (center.x - origin.x) * sensitivity,
-      before.position[1],
-      before.position[2] + (center.y - origin.y) * sensitivity,
+      // X-axis: left and right
+      before.position[0] +
+        (center.x - origin.x) * sensitivity,
+
+      // Y-axis: up and down
+      before.position[1] -
+        (center.y - origin.y) * sensitivity,
+
+      // Z-axis: toward and away from camera
+      before.position[2] +
+        depthAfterDeadZone * sensitivity * 0.25,
     ],
   };
 }
+
 
 /** Return a uniformly scaled transform, bounded to keep hand-tracking spikes safe. */
 export function scaledTransform(before, ratio, min = 0.2, max = 5) {
