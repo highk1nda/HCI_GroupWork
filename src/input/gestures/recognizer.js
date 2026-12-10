@@ -286,7 +286,12 @@ function processSemanticControl(hands, classified, key, settings, update) {
     if (wasActive) finishSemanticControl();
     return wasActive;
   }
-  if (semanticControl?.action !== action || semanticControl?.id !== selectedId) {
+  
+  if (
+    semanticControl?.action !== action ||
+    (semanticControl?.id ?? null) !== selectedId
+   ) {
+
     finishSemanticControl();
     beginSemanticControl(action, selectedId, getControlHands(action, classified, hands));
   }
