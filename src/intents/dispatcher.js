@@ -326,7 +326,7 @@ export function dispatch(i, source) {
     case 'zoom': // camera, not the scene: no history
       return zoomBy(1 / i.factor); // intent factor >1 = closer, zoomBy wants <1 for closer, so flip it
     case 'orbit':
-      return orbitBy(i.degrees);
+      return orbitBy(i.degrees, i.pitchDegrees ?? 0);
     case 'undo':
       return history.undo();
     case 'redo':

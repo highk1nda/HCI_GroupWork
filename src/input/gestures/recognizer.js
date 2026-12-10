@@ -279,7 +279,8 @@ function processSemanticControl(hands, classified, key, settings, update) {
   let action = null;
   if (key === 'pinch' && selectedId) action = 'move';
   else if (key === 'two-pinch') action = selectedId ? 'scale' : 'zoom';
-  else if (key === 'orbit-swipe' && classified.orbitSwipe) action = 'orbit';
+  else if (key === 'orbit-swipe' && classified.orbitSwipe && !selectedId) action = 'orbit';
+
 
   if (!action) {
     const wasActive = !!semanticControl;
@@ -336,7 +337,13 @@ function beginSemanticControl(action, id, hands) {
   } else if (action === 'zoom') {
     semanticControl = { action, spread: handSpread(hands) };
   } else if (action === 'orbit') {
-    semanticControl = { action, x: palmCenter(hands[0]).x };
+    const center = palmCenter(hands[0]);
+
+    semanticControl = {
+      action,
+      x: center.x,
+      y: center.y
+    };
   }
 }
 
@@ -382,11 +389,39 @@ function updateSceneFromGesture(hands, settings) {
       if (Math.abs(factor - 1) > 0.002) dispatch({ type: 'zoom', factor }, 'gesture');
     }
     state.spread = spread;
+  
   } else if (state.action === 'orbit') {
-    const x = palmCenter(hands[0]).x;
-    const degrees = orbitSwipeDegrees(state.x, x, settings.orbitPerScreen);
-    state.x = x;
-    if (Math.abs(degrees) > 0.05) dispatch({ type: 'orbit', degrees }, 'gesture');
+    // Track the open hand's position.
+    const center = palmCenter(hands[0]);
+
+    // Horizontal rotation: left and right.
+    const degrees = orbitSwipeDegrees(
+      state.x,
+      center.x,
+      settings.orbitPerScreen
+    );
+
+    // Vertical rotation: up and down.
+    const pitchDegrees =
+      (center.y - state.y) *
+      settings.orbitPerScreen *
+      0.5;
+
+    // Remember the hand's current position.
+    state.x = center.x;
+    state.y = center.y;
+
+    // Send both rotation values to the camera.
+    if (
+      Math.abs(degrees) > 0.05 ||
+      Math.abs(pitchDegrees) > 0.05
+    ) {
+      dispatch({
+        type: 'orbit',
+        degrees,
+        pitchDegrees
+      }, 'gesture');
+    }
   }
 }
 

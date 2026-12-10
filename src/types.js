@@ -47,7 +47,7 @@
  *   | { type: 'editMesh', id: string, before: MeshData | null, after: MeshData | null, label?: string }
  *   | { type: 'clear' }
  *   | { type: 'zoom', factor: number }
- *   | { type: 'orbit', degrees: number }
+ *   | { type: 'orbit', degrees: number, pitchDegrees?: number }
  *   | { type: 'undo' } | { type: 'redo' } | { type: 'save' }} Intent
  */
 
