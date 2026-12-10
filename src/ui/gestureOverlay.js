@@ -35,6 +35,7 @@ const FOLLOW_LABELS = {
   zoomIn: 'Zoom follows your hands',
   zoomOut: 'Zoom follows your hands',
   orbit: 'Orbit follows your hand',
+  rotate: 'Rotate object: X / Y / Z',
 };
 
 /** A pill at the bottom of the preview: "the camera is following your hands". */
