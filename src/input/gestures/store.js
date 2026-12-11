@@ -37,7 +37,7 @@ export const DEFAULT_SETTINGS = {
   fingerCurlAngle: 105, // PIP angle for a curled finger
   semanticFrames: 2, // consecutive semantic-pose frames before activation
   swapHandedness: true, // camera input is commonly unmirrored; map MediaPipe selfie labels back
-  movePerScreen: 40, // object movement in world units for a full screen sweep
+  movePerScreen: 20, // object movement in world units for a full screen sweep
   orbitPerScreen: 720, // camera degrees for a full screen sweep
 };
 
