@@ -306,7 +306,7 @@ function renderMain() {
         <input type="range" data-set="semanticFrames" min="1" max="10" step="1" value="${s.semanticFrames}" /></label>
       <label class="hs-slider">Pinch movement sensitivity <output data-out="movePerScreen">${s.movePerScreen.toFixed(1)}</output>
         <input type="range" data-set="movePerScreen" min="0.5" max="60" step="0.5" value="${s.movePerScreen}" />
-        <small>One-hand pinch: left/right = X, raise/lower = Y, closer/farther from camera = approximate Z. Higher sensitivity moves farther.</small></label>
+        <small>One-hand pinch: left/right = X, raise/lower = Y, closer/farther from camera = approximate Z. Lower values move the object more gently.</small></label>
       <label class="hs-slider">Fist + open-palm swipe orbit sensitivity <output data-out="orbitPerScreen">${s.orbitPerScreen.toFixed(0)}°</output>
         <input type="range" data-set="orbitPerScreen" min="60" max="1440" step="10" value="${s.orbitPerScreen}" /></label>
     </section>
