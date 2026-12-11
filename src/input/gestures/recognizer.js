@@ -408,7 +408,7 @@ function updateSceneFromGesture(hands, settings) {
       state.before,
       state.origin,
       center,
-      settings.movePerScreen,
+      settings.movePerScreen * 0.5,
       depthRatio
     );
 
