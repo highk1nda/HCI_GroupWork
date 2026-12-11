@@ -355,3 +355,12 @@ Next week: Fix bugs and add small features which were discussed in previous meet
 Improvements: Not to overwork ourseleves so we have rest aswell.
 
 Logged by Nauris
+
+
+11.12.2026
+
+Ran the final user test with one participant, completing all four tasks using the four input methods: M+K (mouse and keyboard), Mic (voice only), Both (voice + hands), and Cam (hands only).
+Recorded task completion times, recognition errors, user errors, undos, accuracy (/20) and tiredness (1–10). The results are documented in P1_testing_results.docx.
+Found that the voice command "rotate" only rotates objects around the vertical axis and cannot tilt them. As a result, the bare tree's branches could not be tilted using voice-only input, which affected the accuracy of the final task.
+
+Logged by Zura
