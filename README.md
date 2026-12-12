@@ -1,3 +1,6 @@
+**GitHub Repository:** https://github.com/highk1nda/HCI_GroupWork
+
+
 # 3D Demo — HCI Group Work
 
 A small browser 3D editor you can control with mouse + keyboard, chat, voice and hand gestures.
@@ -47,3 +50,15 @@ The Claude bridge is **personal and local only**: it uses your Claude Code login
 Never deploy it or share it. Premade commands work even when no AI is running.
 
 The plans: `plan_folders/chat-voice-commands-plan.pdf`, `plan_folders/3D_Demo_-_AI_Selection_Plan.pdf`.
+
+
+## Software Requirements
+
+- Python 3
+- Google Chrome with WebGL support
+- Webcam for hand gestures
+- Microphone for voice commands
+- Internet connection for required CDN libraries
+- Node.js 22+ (optional, for automated analysis scripts)
+- Optional AI providers: Claude, Ollama or LM Studio
+
