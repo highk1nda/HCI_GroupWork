@@ -364,3 +364,20 @@ Recorded task completion times, recognition errors, user errors, undos, accuracy
 Found that the voice command "rotate" only rotates objects around the vertical axis and cannot tilt them. As a result, the bare tree's branches could not be tilted using voice-only input, which affected the accuracy of the final task.
 
 Logged by Zura
+
+12.12.2026.
+
+Now we needed to do evaluation part. Daniel was the lead of this category. He made 3 simple tasks and with help with Nauris he made 3 more tasks for users to do while testing the program.
+Our tasks: 1. place an object; 2. Resize object; 3. Change colour of the object; 4. Make tree1 (seen in image: tree1); 5. Make tree2 (seen in image: tree2); 6. Make tree3 (seen in image: tree3)
+Each task is done by all inputs: keyboard $ mouse, microphone, camera, microphone + camera
+Daniel and Nauris both decided on the measurements to grade our program. They are: 1. task time; 2. number of errors and undos; 3. how closely the result matches a target scene; 4. tiredness rated 1–10 after each condition
+Daniel created a form which we give to testers/users and they leave their grade and feedback about our program.
+
+The tests started and everyone from group gave atleast to one person our program to test it. We gave the users the tasks and while they did them we measured given measurements.
+
+We made the last presentation and started to write documentation.
+
+Next week: Complete the documentation and send the project to lecturer
+Improvements: None
+
+Logged by Nauris
