@@ -1804,3 +1804,90 @@ button.source-option:hover:not(:disabled) {
   color: #0d3f86;
   font-weight: 600;
 }
+
+/* ---------- prefabs dialog ---------- */
+
+.prefab-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 14px 16px 16px;
+  color: var(--ink);
+  overflow: auto;
+}
+
+.prefab-dialog::backdrop {
+  background: rgba(29, 29, 27, 0.35);
+}
+
+.prefab-dialog h3 {
+  margin: 14px 0 6px;
+  font-size: 14px;
+}
+
+.prefab-own {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.prefab-save {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.prefab-save input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 5px 8px;
+  border: 1.5px solid var(--border-soft);
+  border-radius: 8px;
+}
+
+.prefab-save button {
+  border: 1.5px solid var(--border-soft);
+  background: var(--card);
+  border-radius: 8px;
+  padding: 5px 10px;
+}
+
+.prefab-error {
+  margin: 6px 0;
+  min-height: 1.2em;
+  color: #c62828;
+  font-size: 13px;
+}
+
+/* ---------- edit panel: sections per mode, selection box ---------- */
+
+.edit-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.edit-section[hidden] {
+  display: none;
+}
+
+.edit-panel select {
+  font: inherit;
+  border: 1.5px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.edit-line label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.select-box {
+  position: fixed;
+  z-index: 50;
+  border: 1px solid #ff9800;
+  background: rgba(255, 152, 0, 0.12);
+  pointer-events: none;
+}

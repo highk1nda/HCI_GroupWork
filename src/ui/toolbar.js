@@ -57,4 +57,11 @@ export function initToolbar() {
     btn.addEventListener('click', () => dispatch({ type: 'add', shape }, 'mouse'));
     row.append(btn);
   });
+
+  // ready-made objects (house, table, tree ...); prefabPanel.js opens the dialog
+  const prefabs = document.createElement('button');
+  prefabs.id = 'btn-prefabs';
+  prefabs.title = 'Ready-made objects: house, table, tree … and your own';
+  prefabs.textContent = 'Prefabs';
+  row.append(prefabs);
 }

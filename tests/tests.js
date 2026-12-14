@@ -12,10 +12,24 @@ import { describeScene, colorWord, MAX_LISTED } from '../src/ai/sceneContext.js'
 import { parseReply, validateActions, UnreadableReply, parseTargetRef, describeAction, OPS } from '../src/ai/validate.js';
 import { buildMessages, REPLY_SCHEMA, SYSTEM_PROMPT } from '../src/ai/prompt.js';
 import { loadSettings, saveSettings, defaultSettings, askWithFallback, health, PROVIDER_IDS } from '../src/ai/providers.js';
-import { falloff, edgePairs, sameMeshData, isMeshData } from '../src/scene/meshMath.js';
+import { falloff, edgePairs, sameMeshData, isMeshData, surfaceDistances, pointsAt, everySecondRow, isDeform } from '../src/scene/meshMath.js';
+import { SHAPES } from '../src/types.js';
+import { KNOWLEDGE } from '../src/ai/prompt.js';
+import { geometryFor, editableBase } from '../src/scene/presets.js';
+import * as objects from '../src/scene/objects.js';
+import { sizeToScale, partTransform, partsBox, partsToObjects, objectsToParts } from '../src/prefabs/convert.js';
+import { validateParts, groupBase, MAX_SAVED_PARTS } from '../src/prefabs/parts.js';
+import { freeSpot, spotNextTo, overlaps } from '../src/prefabs/layout.js';
+import * as registry from '../src/prefabs/registry.js';
+import { applyBend, newBend, boxOfPoints, spinePoints, spineAt } from '../src/scene/deform/bend.js';
+import { applyLattice, newLattice, resample as resampleLattice, weights } from '../src/scene/deform/lattice.js';
+import { applyDeform } from '../src/scene/deform/stack.js';
+import { EditDeform } from '../src/commands/EditDeform.js';
+import { EditMesh } from '../src/commands/EditMesh.js';
 
 // bridge/schema.json must stay the same as REPLY_SCHEMA (checked below)
 const BRIDGE_SCHEMA = await fetch('../bridge/schema.json').then((r) => r.json()).catch(() => null);
+const BRIDGE_PROMPT = await fetch('../bridge/editor_prompt.txt').then((r) => r.text()).catch(() => '');
 
 const results = [];
 // run one test and record pass / fail (a thrown error = fail)
@@ -137,7 +151,8 @@ test('normalize: case, punctuation, fillers, number words', () => {
 test('normalize: synonyms and speech slips', () => {
   eq(normalize('spawn a box'), 'add cube');
   eq(normalize('paint the ball purple'), 'color sphere purple');
-  eq(normalize('remove the pyramid'), 'delete cone');
+  eq(normalize('remove the pyramid'), 'delete pyramid');
+  eq(normalize('add a ramp'), 'add wedge');
   eq(normalize('add a read queue'), 'add red cube');
   eq(normalize('make it blew'), 'make it blue');
   eq(normalize('rot ate it left'), 'rotate it left');
@@ -570,7 +585,7 @@ test('store: import rejects bad files', () => {
   };
   bad('not json', 'non-JSON');
   bad({ version: 2 }, 'wrong version');
-  bad({ version: 1, poses: { pyramid: [] } }, 'unknown shape');
+  bad({ version: 1, poses: { banana: [] } }, 'unknown shape');
   bad({ version: 1, poses: { cube: [{ hands: 2, frames: [[1, 2, 3]] }] } }, 'wrong frame length');
   bad({ version: 1, motions: { jump: {} } }, 'unknown motion');
 });
@@ -902,7 +917,10 @@ test('parseTargetRef: strings -> references', () => {
   eq(parseTargetRef('new:2'), { ref: 'new', index: 2 });
   eq(parseTargetRef('heart-3'), { ref: 'id', id: 'heart-3' });
   eq(parseTargetRef('green cone'), { ref: 'shape', shape: 'cone', color: 'green' });
-  eq(parseTargetRef('banana-1'), null);
+  eq(parseTargetRef('house-1'), { ref: 'id', id: 'house-1' });
+  eq(parseTargetRef('house-1/roof'), { ref: 'id', id: 'house-1/roof' });
+  eq(parseTargetRef('roof of house'), { ref: 'named', name: 'roof', of: 'house' });
+  eq(planActions(validateActions([{ op: 'delete', target: 'banana-1' }]).actions, { objects: SCENE, selectedId: null }).error, "I can't find banana-1 in the scene.");
   eq(parseTargetRef('biggest sphere'), null);
 });
 
@@ -1103,6 +1121,423 @@ test('health: green only when the bridge found claude', async () => {
   const noClaude = async () => new Response(JSON.stringify({ ok: true, claude: false }), { status: 200 });
   eq((await health('claude-code', { url: 'http://localhost:8787' }, noClaude)).ok, false);
   eq((await health('ollama', { url: 'http://localhost:11434' }, fakeFetch(['ollama']).fn)).models, ['qwen3.5:4b']);
+});
+
+// ---------- prefabs: sizes, placement ----------
+
+const close = (a, b, eps = 1e-4) => Math.abs(a - b) < eps;
+const sameVec = (a, b, eps = 1e-4) => a.length === b.length && a.every((v, i) => close(v, b[i], eps));
+
+test('wedge and pyramid: 1 x 1 x 1, with a cage of the same size', () => {
+  for (const shape of ['wedge', 'pyramid']) {
+    const b = geometryFor(shape).boundingBox;
+    assert(sameVec([...b.min, ...b.max], [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), shape);
+    const cage = boxOfPoints(editableBase(shape).attributes.position.array);
+    assert(sameVec([...cage.min, ...cage.max], [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), `${shape} cage`);
+  }
+});
+
+test('every cage has at least 10 rows of points to bend', () => {
+  for (const shape of SHAPES) {
+    const p = editableBase(shape).attributes.position.array;
+    const rows = new Set(Array.from({ length: p.length / 3 }, (_, i) => Math.round(p[i * 3 + 1] * 1000)));
+    assert(rows.size >= 11, `${shape}: ${rows.size} rows`);
+  }
+});
+
+test('sizeToScale: the scaled shape is exactly that big, for every shape', () => {
+  for (const shape of SHAPES) {
+    const size = [1.5, 2.5, 0.75];
+    const box = geometryFor(shape).boundingBox;
+    const got = sizeToScale(shape, size).map((s, i) => s * (box.max.toArray()[i] - box.min.toArray()[i]));
+    assert(sameVec(got, size), `${shape}: ${got}`);
+  }
+  assert(sameVec(sizeToScale('rod', [0.16, 1.5, 0.16]), [1, 1, 1], 1e-2), 'a rod is 1.5 long');
+});
+
+test('partTransform: at = bottom-centre, also for a turned wheel', () => {
+  const t = partTransform({ name: 'w', shape: 'cylinder', size: [0.65, 0.25, 0.65], at: [1, 0, 2], rotate: [0, 0, 90], color: 'black' });
+  assert(close(t.box.min.y, 0) && close(t.box.max.y, 0.65), 'stands on the ground, 0.65 high');
+  assert(close((t.box.min.x + t.box.max.x) / 2, 1) && close((t.box.min.z + t.box.max.z) / 2, 2), 'centred');
+  assert(close(t.box.max.x - t.box.min.x, 0.25), 'as wide as the tyre');
+});
+
+test('every prefab: stands on the ground, no NaN, valid and unique parts, also with other settings', () => {
+  const list = registry.allPrefabs();
+  assert(list.length >= 12, `${list.length} prefabs`);
+  for (const p of list) {
+    const big = Object.fromEntries((p.big ?? []).map((k) => [k, p.params[k] * 1.5]));
+    for (const params of [{}, big, { floors: 3, chairs: 6, length: 8, height: 9 }, { chairs: 2 }]) {
+      const parts = registry.expandPrefab(p, params);
+      eq(validateParts(parts, { max: MAX_SAVED_PARTS }).problem, null); // (the 40 parts limit is for the AI)
+      eq(new Set(parts.map((x) => x.name)).size, parts.length);
+      const box = partsBox(parts);
+      assert(close(box.min.y, 0, 1e-3), `${p.id} bottom at ${box.min.y}`);
+      for (const o of partsToObjects(`${p.id}-1`, parts, [0, 0, 0], '#ffffff'))
+        assert([...o.position, ...o.rotation, ...o.scale].every(Number.isFinite), `${p.id}: ${o.id} has NaN`);
+    }
+  }
+});
+
+test('house: 2 floors are 4 windows and a higher roof; dining set: chairs face the table', () => {
+  const house = registry.expandPrefab(registry.findPrefab('cottage'), { floors: 2, roof: 'blue' });
+  eq(house.filter((p) => p.name.startsWith('window')).length, 4);
+  eq(house.find((p) => p.name === 'roof').at, [0, 5, 0]);
+  eq(house.find((p) => p.name === 'roof').color, 'blue');
+  for (const chairs of [2, 3, 4, 5, 6]) {
+    const set = registry.expandPrefab(registry.findPrefab('dining set'), { chairs });
+    eq(set.filter((p) => p.name.endsWith('seat')).length, chairs);
+    for (let n = 1; n <= chairs; n++) {
+      const seat = set.find((p) => p.name === `chair-${n}-seat`).at;
+      const back = set.find((p) => p.name === `chair-${n}-backrest`).at;
+      assert(Math.hypot(back[0], back[2]) > Math.hypot(seat[0], seat[2]) + 0.1, `chair ${n} of ${chairs}: back is on the outside`);
+    }
+  }
+});
+
+test('objectsToParts: saving a group and building it again gives the same objects', () => {
+  const parts = registry.expandPrefab(registry.findPrefab('car'));
+  // saved parts are centred on their footprint, so start from centred ones
+  const before = partsToObjects('car-1', objectsToParts(partsToObjects('car-1', parts, [9, 0, 9], '#ffffff')), [3, 0, -2], '#ffffff');
+  const again = partsToObjects('car-1', objectsToParts(before), [3, 0, -2], '#ffffff');
+  before.forEach((o, i) => {
+    assert(sameVec(o.position, again[i].position, 1e-3), `${o.id} position`);
+    assert(sameVec(o.scale, again[i].scale, 1e-3) && sameVec(o.rotation, again[i].rotation, 1e-3), `${o.id} size`);
+    eq([o.id, o.color], [again[i].id, again[i].color]);
+  });
+});
+
+test('placement: free spot by footprint, next to something, never inside it', () => {
+  eq(freeSpot(4, 3, []), [0, 0]);
+  const table = { x0: -0.8, x1: 0.8, z0: -0.45, z1: 0.45 };
+  const [x, z] = freeSpot(4, 3, [table]);
+  assert(!overlaps({ x0: x - 2, x1: x + 2, z0: z - 1.5, z1: z + 1.5 }, table), 'a 4 m house is not on the table');
+  const house = { x0: -2.2, x1: 2.2, z0: -1.7, z1: 1.7 };
+  const right = spotNextTo(3, 3, house, null, [house]);
+  assert(right[0] > 2.2 + 1.5, 'right of the house');
+  const taken = { x0: right[0] - 1.5, x1: right[0] + 1.5, z0: -1.5, z1: 1.5 };
+  assert(spotNextTo(3, 3, house, null, [house, taken])[0] < -3.7, 'right is taken: left');
+  assert(spotNextTo(3, 3, house, 'right', [house, taken])[0] > right[0] + 2.9, 'right was asked for: further right');
+});
+
+// ---------- prefabs: sentences, names ----------
+
+const VOCAB = registry.vocabulary([{ id: 'house-1', members: ['house-1/roof', 'house-1/chimney'] }, { id: 'castle-1', members: ['castle-1/tower-1', 'castle-1/tower-1-top', 'castle-1/gate'] }]);
+const say = (text) => parseSentence(text, VOCAB);
+const prefab = (name, params = {}, rest = {}) => ({ op: 'prefab', name, params, count: 1, ...rest });
+
+test('parser: prefab names, synonyms, counts', () => {
+  eq(say('add a house'), [prefab('house')]);
+  eq(say('please build a cottage'), [prefab('house')]);
+  eq(say('make a christmas tree'), [prefab('pine')]);
+  eq(say('add three trees'), [prefab('tree', {}, { count: 3 })]);
+  eq(say('add two benches'), [prefab('bench', {}, { count: 2 })]);
+  eq(say('add a dining table'), [prefab('dining-set')]);
+  eq(say('add a street lamp'), [prefab('lamp-post')]);
+  eq(say('add a house and a tree'), [prefab('house'), prefab('tree')]);
+});
+
+test('parser: prefab settings - big, colors, floors, chairs, sizes', () => {
+  eq(say('add a big red house'), [prefab('house', { roof: 'red', width: 6 })].map((a) => ({ ...a, params: { width: 6, roof: 'red' } })));
+  eq(say('add a house with 2 floors'), [prefab('house', { floors: 2 })]);
+  eq(say('add a two-storey house'), [prefab('house', { floors: 2 })]);
+  eq(say('add a house with two floors and a blue roof'), [prefab('house', { floors: 2, roof: 'blue' })]);
+  eq(say('add a big red house with 2 floors')[0].params.floors, 2);
+  eq(say('add a table with four chairs'), [prefab('dining-set', { chairs: 4 })]);
+  eq(say('add a blue car'), [prefab('car', { color: 'blue' })]);
+  eq(say('add a tower 10 meters tall'), null); // not "with": left to the AI
+  eq(say('add a 10 meters tall tower'), [prefab('tower', { height: 10 })]);
+  eq(say('add a fence with length 6'), [prefab('fence', { length: 6 })]);
+});
+
+test('parser: a prefab next to something; extras it does not know go to the AI', () => {
+  eq(say('put a tree next to the house'), [prefab('tree', {}, { near: 'house' })]);
+  eq(say('add a bench left of the house'), [prefab('bench', {}, { near: 'house', side: 'left' })]);
+  eq(say('add a house with a swimming pool'), null);
+  eq(say('add a red snowman'), null);
+  eq(say('build a castle'), null); // not a prefab (yet)
+  eq(say('add a tree with 2 floors'), null);
+});
+
+test('parser: parts and groups by name', () => {
+  eq(say('make the roof green'), [{ op: 'color', target: 'roof', color: 'green' }]);
+  eq(say('make the roof of the house blue'), [{ op: 'color', target: 'roof of house', color: 'blue' }]);
+  eq(say("paint the house's roof blue"), [{ op: 'color', target: 'roof of house', color: 'blue' }]);
+  eq(say('remove the chimney'), [{ op: 'delete', target: 'chimney' }]);
+  eq(say('make the house bigger'), [{ op: 'scale', target: 'house', factor: 1.25 }]);
+  eq(say('make the house blue'), [{ op: 'color', target: 'house', color: 'blue' }]);
+  eq(say('move house-1 left'), [{ op: 'move', target: 'house-1', direction: 'left', distance: 0.5 }]);
+  eq(say('make the gate black'), [{ op: 'color', target: 'gate', color: 'black' }]);
+  eq(say('put the tree next to the house'), [{ op: 'move', target: 'tree', near: 'house', side: 'right' }]);
+});
+
+const HOUSE = { id: 'house-1', members: ['house-1/walls', 'house-1/roof', 'house-1/window-0-l', 'house-1/window-0-r'] };
+const HOUSES = {
+  objects: [obj('cone-1', 'cone', '#e53935'), ...HOUSE.members.map((m) => obj(m, m.endsWith('roof') ? 'wedge' : 'cube', '#ffffff'))],
+  groups: [HOUSE],
+  selectedId: null,
+};
+const stepsFor = (text, scene = HOUSES) => planActions(validateActions(say(text)).actions, scene);
+
+test('planActions: groups and parts resolve to the right ids', () => {
+  eq(stepsFor('make the roof green').steps[0].id, 'house-1/roof');
+  eq(stepsFor('remove the windows').steps.map((s) => s.id), ['house-1/window-0-l', 'house-1/window-0-r']);
+  eq(stepsFor('delete the house').steps[0].id, 'house-1');
+  eq(stepsFor('make it blue').steps[0].id, 'house-1'); // newest thing = the whole house
+  eq(stepsFor('make the cube red', { ...HOUSES, objects: [...HOUSES.objects, obj('cube-1', 'cube', '#ffffff')] }).steps[0].id, 'cube-1'); // not a wall
+  eq(stepsFor('remove the chimney').error, "I can't find the chimney in the scene.");
+  eq(stepsFor('put a tree next to the house').steps[0].nearId, 'house-1');
+});
+
+test('planActions: a part of something made in the same sentence', () => {
+  const { steps, error } = stepsFor('add a house and make the roof blue', { objects: [], groups: [], selectedId: null });
+  eq(error, null);
+  eq([steps[0].ids, steps[1].id], [['new#0'], 'new#0/roof']);
+});
+
+test('answerQuestion / describeScene: a house is one thing, with its parts', () => {
+  eq(answerQuestion("what's in the scene?", HOUSES.objects, 'house-1', [HOUSE]), '2 objects: 1 house, 1 cone. Selected: house-1.');
+  eq(answerQuestion('how many houses are there?', HOUSES.objects, null, [HOUSE]), 'There is 1 house.');
+  eq(answerQuestion('what color is the roof', HOUSES.objects, null, [HOUSE]), 'house-1/roof is white.');
+  const text = describeScene(HOUSES.objects, 'house-1', [HOUSE]);
+  assert(text.includes('- house-1: house at (0, 0.5, 0), parts: walls (white cube), roof (white wedge)'), text);
+  assert(text.startsWith('Scene: 2 objects. Selected: house-1.') && text.endsWith('Counts: cone 1, house 1.'), text);
+});
+
+test('describeScene: "(reshaped, bent)" only when the bend does something', () => {
+  const line = (points) => describeScene([{ ...obj('cone-1', 'cone', '#e53935'), mesh: { positions: [0, 0, 0], shading: 'auto', deform: [{ ...newBend(), points }] } }], null).split('\n')[1];
+  assert(line([{ t: 0, offset: [0, 0, 0] }, { t: 1, offset: [0.5, 0, 0] }]).includes('cone (reshaped, bent)'));
+  assert(line(newBend().points).includes('cone (reshaped),'));
+});
+
+// ---------- AI builds ----------
+
+const twoParts = [
+  { name: 'Tower 1', shape: 'cylinder', size: [1, 4, 1], at: [0, 0, 0], color: 'white' },
+  { name: 'top', shape: 'pyramid', size: [1.2, 1, 1.2], at: [0, 4, 0], color: 'red' },
+];
+
+test('validateParts: limits, names, nothing below the ground', () => {
+  const ok = validateParts(twoParts);
+  eq(ok.problem, null);
+  eq(ok.parts.map((p) => p.name), ['tower-1', 'top']);
+  const many = Array.from({ length: 41 }, () => twoParts[0]);
+  assert(validateParts(many).problem.includes('41 parts'));
+  eq(validateParts(many.slice(0, 40)).problem, null);
+  eq(new Set(validateParts(many.slice(0, 40)).parts.map((p) => p.name)).size, 40); // made unique
+  eq(validateParts([{ ...twoParts[0], size: [0.001, 500, 1] }, twoParts[1]]).parts[0].size, [0.05, 50, 1]);
+  const low = validateParts([{ ...twoParts[0], at: [0, -1, 0] }, { ...twoParts[1], at: [0, 3, 0] }]).parts;
+  eq(low.map((p) => p.at[1]), [0, 4]); // lifted as a whole
+  for (const bad of [[], [twoParts[0]], [{ ...twoParts[0], shape: 'banana' }, twoParts[1]], [{ ...twoParts[0], size: [1, 0, 1] }, twoParts[1]], [{ ...twoParts[0], at: [0, NaN, 0] }, twoParts[1]], [null, twoParts[1]]])
+    assert(validateParts(bad).problem, JSON.stringify(bad));
+  eq([groupBase('My Castle 2'), groupBase('cube'), groupBase('')], ['my-castle', 'cube-build', 'build']);
+});
+
+test('validateActions: prefab and build', () => {
+  const r = validateActions([
+    { op: 'prefab', name: 'house', params: { floors: 99, roof: 'blue', wings: 3, wall: 'pink' }, at: 'free' },
+    { op: 'prefab', name: 'spaceport', at: 'free' },
+    { op: 'build', name: 'castle', plan: 'x', parts: twoParts, at: 'free' },
+    { op: 'build', name: 'nothing', parts: [] },
+    { op: 'prefab', name: 'tree', near: 'house-1', side: 'left' },
+  ]);
+  eq(r.dropped, 2);
+  eq(r.problems.length, 2);
+  eq([r.actions[0].group, r.actions[0].params], ['house', { floors: 10, roof: 'blue' }]);
+  eq([r.actions[1].group, r.actions[1].parts.length], ['castle', 2]);
+  eq([r.actions[2].near, r.actions[2].side], [{ ref: 'id', id: 'house-1' }, 'left']);
+  eq(r.actions.map(describeAction), ['Add house (floors 10, roof blue)', 'Build castle (2 parts)', 'Add tree left of house-1']);
+});
+
+test('AI prompt: knowledge pack for both, 3 small examples that are valid builds', () => {
+  assert(SYSTEM_PROMPT.includes(KNOWLEDGE));
+  assert(BRIDGE_PROMPT.replace(/\r/g, '').includes(KNOWLEDGE), 'bridge/editor_prompt.txt has another knowledge pack');
+  const near = registry.closestPrefabs('build a castle with a lighthouse');
+  eq(near.length, 3);
+  eq(near[0].prefab.id, 'tower');
+  const text = registry.prefabContext('build a lighthouse');
+  const examples = text.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
+  eq(validateActions(examples).dropped, 0);
+  assert(text.length < 6000, `${text.length} characters`);
+});
+
+test('asksForNewObjects: "make a castle" may build, "make it a bit bigger" may not', () => {
+  for (const yes of ['make a castle', 'build a robot', 'design an airport', 'make me a garage']) assert(asksForNewObjects(yes), yes);
+  for (const no of ['make a bit of space', 'make the roof green', 'make it a little bigger']) assert(!asksForNewObjects(no), no);
+});
+
+test('saved prefabs: save, find, replace, export / import, bad files', () => {
+  const store = memStore();
+  const keep = globalThis.localStorage?.getItem('demo3d.prefabs');
+  registry.savePrefab('Castle', twoParts, store);
+  eq(registry.findPrefab('castle').build({}).length, 2);
+  eq(parseSentence('add a castle'), [prefab('castle')]);
+  registry.savePrefab('castle', [...twoParts, { ...twoParts[0], name: 'b', color: '#123456' }], store);
+  eq(registry.savedPrefabs().length, 1); // replaced
+  const file = registry.serializePrefabs();
+  registry.deletePrefab('castle', store);
+  eq(registry.findPrefab('castle'), null);
+  eq(registry.importPrefabs(file, store), 1);
+  eq(registry.findPrefab('castle').build({})[2].color, '#123456');
+  registry.loadSaved(store);
+  eq(registry.savedPrefabs().length, 1);
+  for (const bad of ['{not json', '{"version":2,"prefabs":[]}', '{"prefabs":[{"name":"x","parts":[]}]}', '{"prefabs":[{"parts":[]}]}', JSON.stringify({ prefabs: [{ name: 'house', parts: twoParts }] })]) {
+    let threw = false;
+    try {
+      registry.importPrefabs(bad, store);
+    } catch {
+      threw = true;
+    }
+    assert(threw, `accepted ${bad}`);
+  }
+  for (const name of ['house', 'cube', 'red', '', 'cottage']) assert(registry.nameProblem(name), `"${name}" should be refused`);
+  registry.loadSaved(memStore());
+  eq(globalThis.localStorage?.getItem('demo3d.prefabs'), keep); // the real storage was not touched
+});
+
+// ---------- bend, lattice, points ----------
+
+const cagePoints = (shape) => Float32Array.from(editableBase(shape).attributes.position.array);
+const maxShift = (a, b) => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0);
+const bendOf = (mode, points, axis = 'y') => ({ ...newBend(axis), mode, points });
+const CONE_POINTS = [{ t: 0, offset: [0, 0, 0], pinned: true }, { t: 0.5, offset: [0, 0, 0] }, { t: 1, offset: [0.55, -0.15, 0] }];
+
+test('bend, the cone example: base stays, the tip lands on the handle, soft and hard', () => {
+  const cone = cagePoints('cone');
+  for (const mode of ['soft', 'hard']) {
+    const bent = applyBend(cone, bendOf(mode, CONE_POINTS));
+    let tips = 0;
+    for (let i = 0; i < cone.length; i += 3) {
+      const before = [...cone.subarray(i, i + 3)];
+      const after = [...bent.subarray(i, i + 3)];
+      if (close(before[1], -0.5)) assert(sameVec(before, after, 1e-6), `${mode}: a base point moved`);
+      if (close(before[1], 0.5)) {
+        tips++;
+        assert(sameVec(after, [0.55, 0.35, 0]), `${mode}: tip at ${after}`);
+      }
+      // hard: the lower half is one straight, untouched piece
+      if (mode === 'hard' && before[1] < -1e-3) assert(sameVec(before, after, 1e-5), 'hard: the lower half moved');
+    }
+    assert(tips >= 1);
+  }
+  const soft = applyBend(cone, bendOf('soft', CONE_POINTS));
+  const hard = applyBend(cone, bendOf('hard', CONE_POINTS));
+  assert(maxShift(soft, hard) > 0.02, 'soft and hard differ');
+});
+
+test('bend: a pinned base holds even when the next point is far away', () => {
+  const cone = cagePoints('cone');
+  for (const mode of ['soft', 'hard']) {
+    const bent = applyBend(cone, bendOf(mode, [{ t: 0, offset: [0, 0, 0], pinned: true }, { t: 0.4, offset: [0.5, 0, 0.3] }, { t: 1, offset: [-1, 0, 0] }]));
+    for (let i = 0; i < cone.length; i += 3) if (close(cone[i + 1], -0.5)) assert(sameVec([...cone.subarray(i, i + 3)], [...bent.subarray(i, i + 3)], 1e-6), mode);
+    assert(bent.every(Number.isFinite));
+  }
+});
+
+test('bend: the soft curve passes exactly through every control point, with uneven heights', () => {
+  const points = [{ t: 0, offset: [0.1, 0, 0] }, { t: 0.2, offset: [0.4, 0, 0.1] }, { t: 0.7, offset: [-0.3, 0.2, 0] }, { t: 1, offset: [0, 0.1, 0.5] }];
+  const pts = spinePoints(bendOf('soft', points), { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] });
+  for (const q of pts) assert(spineAt(pts, q.t, true).distanceTo(q.p) < 1e-9, `t ${q.t}`);
+  for (const q of pts) assert(spineAt(pts, q.t, false).distanceTo(q.p) < 1e-9, `hard t ${q.t}`);
+});
+
+test('untouched bend and lattice change nothing (every shape, axis, soft / hard)', () => {
+  for (const shape of SHAPES) {
+    const p = cagePoints(shape);
+    for (const mode of ['soft', 'hard']) {
+      for (const axis of ['x', 'y', 'z'])
+        assert(maxShift(p, applyBend(p, bendOf(mode, [{ t: 0, offset: [0, 0, 0], pinned: true }, { t: 0.15, offset: [0, 0, 0] }, { t: 0.6, offset: [0, 0, 0] }, { t: 1, offset: [0, 0, 0] }], axis))) < 1e-4, `${shape} ${axis} ${mode}`);
+      for (const n of [2, 3, 4]) assert(maxShift(p, applyLattice(p, { ...newLattice(n), mode })) < 1e-4);
+    }
+  }
+});
+
+test('bend along X: a rod lying along X bends along its length', () => {
+  const rod = cagePoints('rod');
+  const flat = Float32Array.from(rod);
+  for (let i = 0; i < rod.length; i += 3) [flat[i], flat[i + 1]] = [rod[i + 1], rod[i]];
+  const bent = applyBend(flat, bendOf('soft', [{ t: 0, offset: [0, 0, 0], pinned: true }, { t: 1, offset: [0, 1, 0] }], 'x'));
+  let end = 0;
+  let mid = 0;
+  for (let i = 0; i < flat.length; i += 3) {
+    if (close(flat[i], -0.75)) assert(maxShift(flat.subarray(i, i + 3), bent.subarray(i, i + 3)) < 1e-6, 'start stays');
+    if (close(flat[i], 0.75)) end = Math.max(end, bent[i + 1]);
+    if (close(flat[i], 0)) mid = Math.max(mid, bent[i + 1]);
+  }
+  assert(end > 0.9 && mid > 0.1 && mid < end, `end ${end}, middle ${mid}`);
+});
+
+test('lattice: corner handle, soft pulls the whole shape, hard only its own cell; resample keeps the change', () => {
+  const p = cagePoints('cube');
+  const top = { ...newLattice(3) };
+  top.offsets[(26) * 3 + 1] = 1; // the corner handle at max x, y, z goes up by 1
+  const at = (out, x, y, z) => {
+    for (let i = 0; i < p.length; i += 3) if (sameVec([...p.subarray(i, i + 3)], [x, y, z], 1e-5)) return out[i + 1];
+    throw new Error('no such point');
+  };
+  for (const mode of ['soft', 'hard']) assert(close(at(applyLattice(p, { ...top, mode }), 0.5, 0.5, 0.5), 1.5), mode);
+  assert(at(applyLattice(p, { ...top, mode: 'soft' }), -0.2, 0.5, 0.5) > 0.5 + 1e-3, 'soft reaches past the middle');
+  assert(close(at(applyLattice(p, { ...top, mode: 'hard' }), -0.2, 0.5, 0.5), 0.5), 'hard stops at the middle');
+  for (const n of [2, 3, 4]) for (const u of [0, 0.3, 1]) assert(close(weights(n, u, true).reduce((a, b) => a + b, 0), 1) && close(weights(n, u, false).reduce((a, b) => a + b, 0), 1));
+  const two = { ...newLattice(2), mode: 'hard' };
+  two.offsets[7 * 3] = 0.4;
+  assert(maxShift(applyLattice(p, two), applyLattice(p, resampleLattice(two, 3))) < 1e-5);
+});
+
+test('deform stack: cage -> bend -> lattice; undo / redo; save and load give it back editable', () => {
+  const deform = [bendOf('soft', CONE_POINTS), { ...newLattice(2), offsets: newLattice(2).offsets.map((_, i) => (i === 21 ? 0.3 : 0)) }];
+  const cone = cagePoints('cone');
+  assert(maxShift(applyDeform(cone, deform, 'cage'), cone) === 0);
+  assert(maxShift(applyDeform(cone, deform, 'bend'), applyBend(cone, deform[0])) === 0);
+  assert(maxShift(applyDeform(cone, deform), applyLattice(applyBend(cone, deform[0]), deform[1])) === 0);
+
+  objects.create(obj('cone-9', 'cone', '#e53935'));
+  const h = new History();
+  h.execute(new EditDeform('cone-9', [], deform, 'Bend', 'mouse'));
+  eq(objects.getDeform('cone-9'), deform);
+  const box = objects.get('cone-9').geometry.boundingBox;
+  assert(box.max.x > 0.5, 'the drawn shape is bent');
+  assert(maxShift(objects.getCage('cone-9').attributes.position.array, cone) === 0, 'the cage is not');
+  const saved = JSON.parse(JSON.stringify(objects.toData('cone-9')));
+  assert(isMeshData(saved.mesh), 'saved shape is valid');
+  h.undo();
+  eq(objects.getDeform('cone-9'), []);
+  eq(objects.toData('cone-9').mesh, undefined); // the plain preset again
+  h.redo();
+  objects.remove('cone-9');
+  objects.create(saved);
+  eq(objects.getDeform('cone-9'), saved.mesh.deform);
+  // Apply: baked into the points, one step, same look
+  const baked = objects.shapedPositions('cone-9');
+  h.execute(new EditMesh('cone-9', objects.getMeshData('cone-9'), { positions: baked, shading: 'auto' }, 'Apply', 'mouse'));
+  eq(objects.getDeform('cone-9'), []);
+  assert(maxShift(objects.getCage('cone-9').attributes.position.array, baked) < 1e-6);
+  h.undo();
+  eq(objects.getDeform('cone-9'), saved.mesh.deform);
+  objects.remove('cone-9');
+});
+
+test('isDeform: accepts real settings, rejects broken ones', () => {
+  assert(isDeform([]) && isDeform([newBend(), newLattice(4)]));
+  assert(!isDeform([newBend(), newBend()]), 'two bends');
+  assert(!isDeform([{ ...newBend(), axis: 'w' }]) && !isDeform([{ ...newBend(), mode: 'wobbly' }]));
+  assert(!isDeform([{ ...newBend(), points: [{ t: 1, offset: [0, 0, 0] }, { t: 0, offset: [0, 0, 0] }] }]), 'unsorted');
+  assert(!isDeform([{ ...newLattice(3), offsets: [0] }]) && !isDeform([null]) && !isDeform({}));
+  assert(!isMeshData({ positions: [0, 1, 2], shading: 'flat', deform: [{ type: 'twist' }] }));
+});
+
+test('points: falloff curves, distance along the surface, quick select, detail low', () => {
+  eq([falloff(0.5, 1, 'linear'), falloff(0.5, 1, 'sharp'), falloff(0.99, 1, 'constant'), falloff(1, 1, 'constant')], [0.5, 0.25, 1, 0]);
+  // a U: the ends are 1 apart, but 5 along the edges; point 6 hangs on nothing
+  const u = [0, 2, 0, 0, 0, 0, 1, 0, 0, 1, 2, 0, 5, 5, 5];
+  const d = surfaceDistances(u, [0, 1, 1, 2, 2, 3], [0], 10);
+  eq([...d].map((v) => (Number.isFinite(v) ? v : 'far')), [0, 2, 3, 5, 'far']);
+  eq(surfaceDistances(u, [0, 1, 1, 2, 2, 3], [0], 2.5)[2], Infinity);
+  const cube = cagePoints('cube');
+  eq([pointsAt(cube, 'top').length, pointsAt(cube, 'bottom').length, pointsAt(cube, 'ring').length], [121, 121, 40]);
+  const shown = everySecondRow(cube);
+  const rows = new Set(shown.flatMap((s, i) => (s ? [Math.round(cube[i * 3 + 1] * 10)] : [])));
+  eq([...rows].sort((a, b) => a - b), [-5, -3, -1, 1, 3, 5]);
 });
 
 // ---------- report ----------

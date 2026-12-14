@@ -1,7 +1,7 @@
 
 /**
  * Right-click menu for 3D objects.
- * Provides Copy, Paste, Cut, Group, and Ungroup.
+ * Provides Copy, Paste, Cut, Group, Ungroup, Save as prefab and Edit shape.
  * Rename is displayed but is not implemented yet.
  */
 
@@ -9,6 +9,7 @@ import * as selection from '../scene/selection.js';
 import * as groups from '../scene/groups.js';
 import { dispatch, canPaste } from '../intents/dispatcher.js';
 import * as editMode from '../scene/editMode.js';
+import { canSave, openPrefabs } from './prefabPanel.js';
 
 export function initContextMenu() {
   const workspace = document.getElementById('workspace');
@@ -35,6 +36,7 @@ export function initContextMenu() {
         ((action === 'copy' || action === 'cut') && !hasSelection) ||
         (action === 'paste' && !canPaste()) ||
         (action === 'group' && !groups.canGroup(selected)) ||
+        (action === 'savePrefab' && !canSave()) ||
         (action === 'ungroup' &&
           groups.containing(selected).length === 0);
     }
@@ -89,6 +91,8 @@ export function initContextMenu() {
 
     // Edit mode is a view state (like selection), not a scene change, so it skips the dispatcher
     if (action === 'editShape') return editMode.enter(selection.get());
+
+    if (action === 'savePrefab') return openPrefabs();
 
     dispatch({ type: action }, 'mouse');
   });

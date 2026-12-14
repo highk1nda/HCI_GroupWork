@@ -1,25 +1,80 @@
 {
   "type": "object",
   "properties": {
-    "reply": { "type": "string" },
+    "reply": {"type": "string"},
     "actions": {
       "type": "array",
       "maxItems": 20,
       "items": {
         "type": "object",
         "properties": {
-          "op": { "enum": ["add", "color", "scale", "rotate", "move", "delete", "select", "focus", "zoom", "orbit", "undo", "redo", "save", "clear"] },
-          "shape": { "enum": ["cube", "sphere", "cone", "cylinder", "rod", "heart"] },
-          "color": { "enum": ["red", "orange", "yellow", "green", "blue", "purple", "white", "black", "default"] },
-          "count": { "type": "integer", "minimum": 1, "maximum": 10 },
-          "target": { "type": "string" },
-          "factor": { "type": "number" },
-          "size": { "type": "number" },
-          "degrees": { "type": "number" },
-          "direction": { "enum": ["left", "right", "up", "down", "forward", "back", "in", "out"] },
-          "distance": { "type": "number" },
-          "near": { "type": "string" },
-          "side": { "enum": ["left", "right", "front", "behind", "on_top"] }
+          "op": {
+            "enum": [
+              "add",
+              "prefab",
+              "build",
+              "color",
+              "scale",
+              "rotate",
+              "move",
+              "delete",
+              "select",
+              "focus",
+              "zoom",
+              "orbit",
+              "undo",
+              "redo",
+              "save",
+              "clear"
+            ]
+          },
+          "shape": {"enum": ["cube", "sphere", "cone", "cylinder", "rod", "heart", "wedge", "pyramid"]},
+          "color": {"enum": ["red", "orange", "yellow", "green", "blue", "purple", "white", "black", "default"]},
+          "count": {"type": "integer", "minimum": 1, "maximum": 10},
+          "target": {"type": "string"},
+          "factor": {"type": "number"},
+          "size": {"type": "number"},
+          "degrees": {"type": "number"},
+          "direction": {"enum": ["left", "right", "up", "down", "forward", "back", "in", "out"]},
+          "distance": {"type": "number"},
+          "near": {"type": "string"},
+          "side": {"enum": ["left", "right", "front", "behind", "on_top"]},
+          "name": {"type": "string"},
+          "params": {
+            "type": "object",
+            "properties": {
+              "width": {"type": "number"},
+              "depth": {"type": "number"},
+              "height": {"type": "number"},
+              "length": {"type": "number"},
+              "size": {"type": "number"},
+              "floors": {"type": "integer", "minimum": 1, "maximum": 10},
+              "chairs": {"type": "integer", "minimum": 2, "maximum": 6},
+              "color": {"enum": ["red", "orange", "yellow", "green", "blue", "purple", "white", "black"]},
+              "wall": {"enum": ["red", "orange", "yellow", "green", "blue", "purple", "white", "black"]},
+              "roof": {"enum": ["red", "orange", "yellow", "green", "blue", "purple", "white", "black"]}
+            },
+            "additionalProperties": false
+          },
+          "at": {"anyOf": [{"enum": ["free"]}, {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}]},
+          "plan": {"type": "string"},
+          "parts": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {"type": "string"},
+                "shape": {"enum": ["cube", "sphere", "cone", "cylinder", "rod", "heart", "wedge", "pyramid"]},
+                "size": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "at": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "rotate": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "color": {"enum": ["red", "orange", "yellow", "green", "blue", "purple", "white", "black", "default"]}
+              },
+              "required": ["name", "shape", "size", "at", "color"],
+              "additionalProperties": false
+            }
+          }
         },
         "required": ["op"],
         "additionalProperties": false

@@ -36,9 +36,47 @@ function build(shape) {
         curveSegments: 24,
       }).center();
     }
+    case 'wedge': {
+      // triangular prism: a triangle (seen from the front) with depth, ridge along z
+      const t = new THREE.Shape();
+      t.moveTo(-0.5, -0.5);
+      t.lineTo(0.5, -0.5);
+      t.lineTo(0, 0.5);
+      return new THREE.ExtrudeGeometry(t, { depth: 1, bevelEnabled: false }).center();
+    }
+    case 'pyramid':
+      return pyramid(1);
     default:
       throw new Error(`Unknown shape: ${shape}`);
   }
+}
+
+/** 4-sided pyramid with a 1 x 1 base (a cone with 4 sides, turned so the base lines up with x and z). */
+function pyramid(rows) {
+  const cone = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, rows).rotateY(Math.PI / 4);
+  const flat = cone.toNonIndexed(); // every face lit on its own: a pyramid has no round sides
+  flat.computeVertexNormals();
+  cone.dispose();
+  return flat;
+}
+
+/** Rows of points along an editable shape: a bend needs about 10 to look smooth. */
+const ROWS = 10;
+
+/**
+ * Editable wedge / pyramid: a box grid whose width (and depth) shrinks to the top.
+ * That gives rows of points in every direction, unlike the 5 or 6 corners of the preset.
+ * @param {boolean} both  false = only x shrinks (wedge), true = x and z (pyramid)
+ */
+function taperedBox(both) {
+  const g = new THREE.BoxGeometry(1, 1, 1, ROWS, ROWS, ROWS);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const k = 0.5 - pos.getY(i); // 1 at the bottom, 0 at the top
+    pos.setX(i, pos.getX(i) * k);
+    if (both) pos.setZ(i, pos.getZ(i) * k);
+  }
+  return g;
 }
 
 /** The shared geometry for a shape, built on first use. @param {import('../types.js').Shape} shape @returns {THREE.BufferGeometry} */
@@ -70,19 +108,25 @@ export function editableBase(shape) {
     let g;
     switch (shape) {
       case 'cube':
-        g = new THREE.BoxGeometry(1, 1, 1, 4, 4, 4);
+        g = new THREE.BoxGeometry(1, 1, 1, ROWS, ROWS, ROWS);
         break;
       case 'sphere':
         g = new THREE.SphereGeometry(0.5, 32, 16);
         break;
       case 'cone':
-        g = new THREE.ConeGeometry(0.5, 1, 32, 4);
+        g = new THREE.ConeGeometry(0.5, 1, 32, ROWS);
         break;
       case 'cylinder':
-        g = new THREE.CylinderGeometry(0.5, 0.5, 1, 32, 4);
+        g = new THREE.CylinderGeometry(0.5, 0.5, 1, 32, ROWS);
         break;
       case 'rod':
-        g = new THREE.CylinderGeometry(0.08, 0.08, 1.5, 16, 4);
+        g = new THREE.CylinderGeometry(0.08, 0.08, 1.5, 16, ROWS);
+        break;
+      case 'wedge':
+        g = taperedBox(false);
+        break;
+      case 'pyramid':
+        g = taperedBox(true);
         break;
       default:
         g = geometryFor(shape).clone(); // heart: already detailed enough
@@ -90,11 +134,23 @@ export function editableBase(shape) {
     // normals and texture coordinates differ per face, which stops corners from welding: drop them
     g.deleteAttribute('normal');
     g.deleteAttribute('uv');
-    const welded = mergeVertices(g, 1e-4);
+    const welded = dropEmptyTriangles(mergeVertices(g, 1e-4));
     g.dispose();
     editableCache.set(shape, welded);
   }
   return editableCache.get(shape).clone();
+}
+
+/** Welding can squash triangles to a line (at the tip of a pyramid): leave those out. */
+function dropEmptyTriangles(g) {
+  const keep = [];
+  const { array } = g.index;
+  for (let i = 0; i < array.length; i += 3) {
+    const [a, b, c] = [array[i], array[i + 1], array[i + 2]];
+    if (a !== b && b !== c && a !== c) keep.push(a, b, c);
+  }
+  g.setIndex(keep);
+  return g;
 }
 
 /** Height to lift a new object by so it sits on the grid. */

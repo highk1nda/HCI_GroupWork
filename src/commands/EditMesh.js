@@ -32,5 +32,10 @@ export class EditMesh {
 
 /** Own copy, so later edits to the live mesh never change what undo restores. */
 function copy(data) {
-  return data ? { positions: Float32Array.from(data.positions), shading: data.shading } : null;
+  if (!data) return null;
+  return {
+    positions: Float32Array.from(data.positions),
+    shading: data.shading,
+    ...(data.deform?.length && { deform: structuredClone(data.deform) }),
+  };
 }

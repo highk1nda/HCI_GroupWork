@@ -159,7 +159,7 @@ export async function ask(id, cfg, req, fetchFn = globalThis.fetch) {
       stream: false,
       think: false, // qwen3 models: answer directly, no hidden reasoning (much faster)
       format: req.schema,
-      options: { temperature: 0 },
+      options: { temperature: 0, num_ctx: 8192 }, // room for the knowledge pack and the prefab examples
       keep_alive: '30m',
     });
     return d?.message?.content ?? '';
@@ -168,7 +168,7 @@ export async function ask(id, cfg, req, fetchFn = globalThis.fetch) {
     model: cfg.model,
     messages,
     temperature: 0,
-    max_tokens: 400,
+    max_tokens: 2500, // a build with many parts is long
     response_format: { type: 'json_schema', json_schema: { name: 'editor_reply', strict: true, schema: req.schema } },
   });
   return d?.choices?.[0]?.message?.content ?? '';

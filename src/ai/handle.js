@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import * as objects from '../scene/objects.js';
 import * as selection from '../scene/selection.js';
+import * as groups from '../scene/groups.js';
+import { boxOf } from '../prefabs/place.js';
+import { vocabulary } from '../prefabs/registry.js';
 import { focusOn } from '../scene/viewport.js';
 import { history } from '../commands/history.js';
 import { dispatch } from '../intents/dispatcher.js';
@@ -23,10 +26,16 @@ const CONTEXT_MS = 3 * 60 * 1000; // the AI is told about the previous command f
 /** The last sentence that changed the scene, so "no, on the left I meant" can fix it. */
 let lastTurn = null; // { text, did, ids, at }
 
+/** What "it" / "the selection" is: an object, one picked part, or a whole group ("house-1"). */
+function selectedThing() {
+  const id = selection.get();
+  return id && !selection.isPart() ? (groups.idFor(id) ?? id) : id;
+}
+
 /** One line for the AI about the previous command, or '' if there is none (or it's stale / undone). */
 function previousCommand() {
   if (!lastTurn || Date.now() - lastTurn.at > CONTEXT_MS || history.undoStack.at(-1) !== lastTurn.command) return '';
-  const ids = lastTurn.ids.filter(objects.has);
+  const ids = lastTurn.ids.filter(exists);
   return `Previous command: "${lastTurn.text}" -> ${lastTurn.did}${ids.length ? ` Objects it made or changed: ${ids.join(', ')}.` : ''}`;
 }
 
@@ -36,19 +45,20 @@ function previousCommand() {
  * @param {{ signal?: AbortSignal, alternatives?: string[], settings?: object }} [opts]
  *   alternatives: other speech guesses; settings: the chat switch's AI choice (providers.js)
  * @returns {Promise<{ reply: string, actions: object[], path: 'local' | 'rules' | 'claude-code' | 'ollama' | 'lmstudio',
- *   ran: boolean, ms?: number, fellBack?: boolean }>}
+ *   ran: boolean, ms?: number, fellBack?: boolean, built?: string[] }>}   built = group ids of AI builds
  */
 export async function handle(text, source, { signal, alternatives = [], settings } = {}) {
   text = String(text ?? '').trim();
   if (!text) return { reply: '', actions: [], path: 'rules', ran: false };
 
   // 1. questions about the scene, counted straight from it
-  const answer = answerQuestion(text, objects.all(), selection.get());
+  const answer = answerQuestion(text, objects.all(), selectedThing(), groups.list());
   if (answer) return { reply: answer, actions: [], path: 'local', ran: false };
 
   // 2. premade commands: the first wording (speech guesses too) where every clause matches
+  const vocab = vocabulary(groups.list());
   for (const candidate of [text, ...alternatives]) {
-    const raw = parseSentence(candidate);
+    const raw = parseSentence(candidate, vocab);
     if (!raw) continue;
     const result = run(raw, candidate, source);
     const reply = result.reply ?? (result.capped ? `${summary(result.actions).slice(0, -1)} (at most 10 new objects per sentence).` : summary(result.actions));
@@ -56,12 +66,12 @@ export async function handle(text, source, { signal, alternatives = [], settings
   }
 
   // 3. the AI
-  const ai = await askAI(text, signal, previousCommand(), settings);
+  const ai = await askAI(text, signal, previousCommand(), settings, selectedThing());
   const meta = { path: ai.provider, ms: ai.ms, fellBack: ai.fellBack };
 
   // Safety: the AI may only create objects when the sentence asks for new ones. If it wants to
   // add anyway (e.g. it re-did the previous "add" for "on the left I meant"), run NOTHING.
-  const unasked = ai.actions.filter((a) => a?.op === 'add').length;
+  const unasked = ai.actions.filter((a) => a?.op === 'add' || a?.op === 'prefab' || a?.op === 'build').length;
   if (unasked && !asksForNewObjects(text)) {
     return {
       reply: "I didn't change anything: that would have created a new object, but you didn't ask for one. To move or fix an existing object, name it (\"move the red cube left of the heart\"); to make one, say \"add …\".",
@@ -76,7 +86,7 @@ export async function handle(text, source, { signal, alternatives = [], settings
   if (check.dropped) {
     const label = { 'claude-code': 'Claude', ollama: 'Ollama', lmstudio: 'LM Studio' }[ai.provider] ?? 'The AI';
     return {
-      reply: `I didn't change anything: ${check.dropped} of the ${ai.actions.length} steps ${label} suggested ${check.dropped === 1 ? "wasn't" : "weren't"} valid, and I don't run half a sentence. Try again, or say it in smaller parts.`,
+      reply: `I didn't change anything: ${check.dropped} of the ${ai.actions.length} steps ${label} suggested ${check.dropped === 1 ? "wasn't" : "weren't"} valid${check.problems.length ? ` (${check.problems.join('; ')})` : ''}, and I don't run half a sentence. Try again, or say it in smaller parts.`,
       actions: [],
       ...meta,
       ran: false,
@@ -86,7 +96,7 @@ export async function handle(text, source, { signal, alternatives = [], settings
   const result = run(ai.actions, text, source);
   let reply = result.reply ?? ai.reply;
   if (!result.error) {
-    if (ai.actions.length && !result.actions.length) reply = "I couldn't do that. I can add, color, scale, rotate, move, select and delete shapes.";
+    if (ai.actions.length && !result.actions.length) reply = "I couldn't do that. I can add, build, color, scale, rotate, move, select and delete shapes.";
     else if (result.capped) reply = `${summary(result.actions).slice(0, -1)} (at most 10 new objects per sentence).`;
   }
   if (!reply) reply = result.actions.length ? summary(result.actions) : "Sorry, I didn't get that.";
@@ -96,13 +106,13 @@ export async function handle(text, source, { signal, alternatives = [], settings
 /** Validate -> plan -> run as one undo step. reply is set only when something went wrong. */
 function run(rawActions, text, source) {
   const { actions, dropped, capped } = validateActions(rawActions);
-  const { steps, error } = planActions(actions, { objects: objects.all(), selectedId: selection.get() });
+  const { steps, error } = planActions(actions, { objects: objects.all(), selectedId: selectedThing(), groups: groups.list() });
   if (error) return { actions: [], dropped, capped, error, reply: error, ran: false };
   const before = history.undoStack.at(-1);
-  const ids = execute(steps, labelFor(text), source);
+  const { ids, built } = execute(steps, labelFor(text), source);
   const command = history.undoStack.at(-1);
   if (command !== before) lastTurn = { text: labelFor(text), did: summary(actions), ids, at: Date.now(), command };
-  return { actions, dropped, capped, error: null, reply: null, ran: steps.length > 0 };
+  return { actions, dropped, capped, error: null, reply: null, ran: steps.length > 0, built };
 }
 
 const summary = (actions) => (actions.length ? `${actions.map(describeAction).join(', ')}.` : 'Done.');
@@ -116,10 +126,15 @@ const labelFor = (text) => {
 const AXIS = { left: [0, -1], right: [0, 1], up: [1, 1], down: [1, -1], forward: [2, -1], back: [2, 1] };
 const GAP = 0.1; // space between an object and the one it's placed next to
 
-/** Run the steps; scene changes in between are collected into one history entry. Returns the ids made or changed. */
+/** Run the steps; scene changes in between are collected into one history entry. Returns the ids made or changed, and the AI builds. */
 function execute(steps, label, source) {
   const real = new Map(); // "new#0" -> the real id made by this sentence
-  const id = (x) => real.get(x) ?? x;
+  const id = (x) => {
+    const [thing, part] = String(x).split('/'); // "new#0/roof" = a part of something made by this sentence
+    const made = real.get(thing) ?? thing;
+    return part ? `${made}/${part}` : made;
+  };
+  const built = [];
   let focus = null;
   history.beginBatch(label, source);
   try {
@@ -133,8 +148,17 @@ function execute(steps, label, source) {
             if (s.nearId) placeNear(made, id(s.nearId), s.side, source);
           }
           break;
+        case 'prefab':
+        case 'build':
+          for (const placeholder of s.ids) {
+            dispatch({ type: 'build', name: s.group, parts: s.parts, at: s.at, nearId: s.nearId && id(s.nearId), side: s.side }, source);
+            const made = groups.idFor(selection.get());
+            real.set(placeholder, made);
+            if (s.op === 'build') built.push(made);
+          }
+          break;
         case 'color':
-          dispatch({ type: 'setColor', id: id(s.id), color: s.color }, source);
+          dispatch({ type: 'setColor', ...one(id(s.id)), color: s.color }, source);
           break;
         case 'scale':
           transform(id(s.id), source, (t) => {
@@ -156,10 +180,13 @@ function execute(steps, label, source) {
           }
           break;
         case 'delete':
-          for (const x of s.ids ?? [s.id]) if (objects.has(id(x))) dispatch({ type: 'delete', id: id(x) }, source);
+          for (const x of s.ids ?? [s.id]) if (exists(id(x))) dispatch({ type: 'delete', ...one(id(x)) }, source);
           break;
         case 'select':
-          dispatch({ type: 'select', id: s.id ? id(s.id) : null }, source);
+          {
+            const t = s.id ? one(id(s.id)) : { id: null, only: false };
+            dispatch({ type: 'select', id: t.id, part: t.only }, source);
+          }
           break;
         case 'focus':
           focus = id(s.id);
@@ -186,15 +213,50 @@ function execute(steps, label, source) {
   } finally {
     history.endBatch();
   }
-  if (focus && objects.has(focus)) focusOn(objects.get(focus));
-  const touched = steps.flatMap((s) => (s.op === 'add' ? s.ids : s.id ? [s.id] : [])).map(id);
-  return [...new Set(touched)].filter(objects.has);
+  if (focus && exists(focus)) focusOn(membersOf(focus).map(objects.get));
+  const touched = steps.flatMap((s) => (s.op === 'add' || s.op === 'prefab' || s.op === 'build' ? s.ids : s.id ? [s.id] : [])).map(id);
+  return { ids: [...new Set(touched)].filter(exists), built };
 }
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-/** Change one object's transform through a normal transform intent. */
+/** Is there an object or a group with this id? */
+const exists = (id) => objects.has(id) || groups.has(id);
+/** A group's members, or just the object itself. */
+const membersOf = (id) => (groups.has(id) ? groups.members(id) : [id]).filter(objects.has);
+
+/**
+ * Which object an intent should name. A group: any member (the dispatcher takes the whole group).
+ * A named part, or the part that is picked right now: only that one.
+ */
+function one(id) {
+  if (groups.has(id)) return { id: groups.members(id)[0], only: false };
+  return { id, only: id.includes('/') || (selection.isPart() && selection.get() === id) };
+}
+
+/** Move / turn / scale a whole group around its bottom-centre, as one. */
+function transformGroup(groupId, source, change) {
+  const box = boxOf(groupId);
+  const c = box.getCenter(new THREE.Vector3());
+  const pivot = new THREE.Vector3(c.x, box.min.y, c.z);
+  // what the change does to something standing at the pivot with scale 1
+  const t = { position: pivot.toArray(), rotation: [0, 0, 0], scale: [1, 1, 1] };
+  change(t);
+  const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(...t.rotation, 'XYZ'));
+  const changes = membersOf(groupId).map((id) => {
+    const before = cloneTransform(objects.toData(id));
+    const position = new THREE.Vector3(...before.position).sub(pivot).multiply(new THREE.Vector3(...t.scale));
+    position.applyQuaternion(turn).add(new THREE.Vector3(...t.position));
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...before.rotation, 'XYZ')).premultiply(turn);
+    const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
+    return { id, before, after: { position: position.toArray(), rotation: [e.x, e.y, e.z], scale: before.scale.map((v, i) => v * t.scale[i]) } };
+  });
+  dispatch({ type: 'transformMany', mode: 'translate', changes: /** @type {any} */ (changes) }, source);
+}
+
+/** Change the transform of one object (or a whole group) through a normal transform intent. */
 function transform(objectId, source, change) {
+  if (groups.has(objectId)) return transformGroup(objectId, source, change);
   if (!objects.has(objectId)) return;
   const d = objects.toData(objectId);
   const before = cloneTransform(d);
@@ -205,9 +267,9 @@ function transform(objectId, source, change) {
 
 /** Put an object left / right / in front / behind / on top of another one (by their bounding boxes). */
 function placeNear(objectId, nearId, side, source) {
-  if (!objects.has(objectId) || !objects.has(nearId)) return;
-  const box = new THREE.Box3().setFromObject(objects.get(objectId));
-  const other = new THREE.Box3().setFromObject(objects.get(nearId));
+  if (!exists(objectId) || !exists(nearId)) return;
+  const box = boxOf(objectId);
+  const other = boxOf(nearId);
   const c = other.getCenter(new THREE.Vector3());
   transform(objectId, source, (t) => {
     const [x, y, z] = t.position;

@@ -9,11 +9,13 @@ import { ClearAll } from '../commands/ClearAll.js';
 import { BatchCommand } from '../commands/Batch.js';
 import { GroupObjects, UngroupObjects } from '../commands/GroupObjects.js';
 import { EditMesh } from '../commands/EditMesh.js';
-import { sameMeshData } from '../scene/meshMath.js';
+import { sameMeshData, sameDeform } from '../scene/meshMath.js';
 import * as groups from '../scene/groups.js';
 import * as objects from '../scene/objects.js';
 import * as selection from '../scene/selection.js';
 import * as save from '../storage/save.js';
+import { buildData } from '../prefabs/place.js';
+import { EditDeform } from '../commands/EditDeform.js';
 import { zoomBy, orbitBy } from '../scene/viewport.js';
 import { sameTransform } from '../types.js';
 
@@ -26,12 +28,17 @@ let pasteCount = 0;
 export const canPaste = () => objectClipboard.objects.length > 0;
 
 
+/** The selected objects: whole groups, or just the one part that was picked inside a group. */
+const selectedObjects = () =>
+  (selection.isPart() ? selection.getAll() : groups.expand(selection.getAll())).filter(objects.has);
+
+
 /**
  * Copies selected objects and their group membership.
  * Pasted groups remain separate from the originals.
  */
 function copySelected() {
-  const ids = groups.expand(selection.getAll()).filter(objects.has);
+  const ids = selectedObjects();
 
   if (!ids.length) return false;
 
@@ -56,6 +63,7 @@ function copySelected() {
 
 /**
  * Deletes objects and removes their group membership.
+ * If only part of a group is deleted, the rest stays a group.
  * Undo restores both the objects and their original groups.
  */
 function deleteObjects(ids, source, label) {
@@ -74,6 +82,11 @@ function deleteObjects(ids, source, label) {
     commands.push(
       new DeleteObject(objects.toData(id), source)
     );
+  }
+
+  for (const group of affectedGroups) {
+    const rest = group.members.filter((id) => !validIds.includes(id));
+    if (rest.length >= 2) commands.push(new GroupObjects(group.id, rest, source));
   }
 
   return history.execute(
@@ -101,22 +114,31 @@ export function dispatch(i, source) {
     }
 
     
+    // A prefab or an AI build: all parts at once, as one named group ("house-1").
+    case 'build': {
+      const { id, list } = buildData(i);
+      const commands = list.map((data) => new AddObject(data, source));
+      if (list.length > 1) commands.push(new GroupObjects(id, list.map((d) => d.id), source));
+      history.execute(new BatchCommand(commands, `Add ${id}`, source));
+      return selection.setMany(list.map((d) => d.id));
+    }
+
     case 'delete': {
       if (!objects.has(i.id)) return;
 
-      const ids = groups.membersFor(i.id);
+      const ids = i.only ? [i.id] : groups.membersFor(i.id);
 
       return deleteObjects(
         ids,
         source,
-        `Delete ${ids.length} objects`
+        i.only ? `Delete ${i.id}` : `Delete ${ids.length} objects`
       );
     }
 
   
 // Deletes all selected objects and groups as one undoable action.
     case 'deleteSelected': {
-      const ids = groups.expand(selection.getAll());
+      const ids = selectedObjects();
 
       return deleteObjects(
         ids,
@@ -152,9 +174,16 @@ export function dispatch(i, source) {
       pasteCount += 1;
       const offset = 0.7 * pasteCount;
       const idMap = new Map();
+      // named groups stay named: house-1 and house-1/roof become house-2 and house-2/roof
+      const groupIds = new Map(
+        objectClipboard.groups.map((g) => [g.id, groups.newId(g.id.replace(/-\d+$/, ''))])
+      );
 
       const pasted = objectClipboard.objects.map((data) => {
-        const id = objects.newData(data.shape, data.color).id;
+        const [owner, part] = data.id.split('/');
+        const id = part && groupIds.has(owner)
+          ? `${groupIds.get(owner)}/${part}`
+          : objects.newData(data.shape, data.color).id;
         idMap.set(data.id, id);
 
         return {
@@ -177,7 +206,7 @@ export function dispatch(i, source) {
       for (const group of objectClipboard.groups) {
         commands.push(
           new GroupObjects(
-            groups.newId(),
+            groupIds.get(group.id),
             group.members.map((member) => idMap.get(member)),
             source
           )
@@ -261,7 +290,7 @@ export function dispatch(i, source) {
 
       const newColor = i.color.toLowerCase();
 
-      const changes = groups.membersFor(i.id)
+      const changes = (i.only ? [i.id] : groups.membersFor(i.id))
         .filter(objects.has)
         .map((id) => ({
           id,
@@ -293,6 +322,12 @@ export function dispatch(i, source) {
       return history.execute(new EditMesh(i.id, i.before, i.after, i.label ?? 'Edit mesh', source));
     }
 
+    // Bend / lattice settings (handle moved, point added, Soft / Hard ...)
+    case 'editDeform': {
+      if (!objects.has(i.id) || sameDeform(i.before, i.after)) return;
+      return history.execute(new EditDeform(i.id, i.before, i.after, i.label ?? 'Bend shape', source));
+    }
+
    //This allows Clear Scene to remove both objects and groups while preserving the ability to undo.
     case 'clear': {
       if (!objects.count()) return;
@@ -322,7 +357,7 @@ export function dispatch(i, source) {
     }
 
     case 'select':
-      return selection.set(i.id);
+      return i.part && i.id ? selection.setPart(i.id) : selection.set(i.id);
     case 'zoom': // camera, not the scene: no history
       return zoomBy(1 / i.factor); // intent factor >1 = closer, zoomBy wants <1 for closer, so flip it
     case 'orbit':

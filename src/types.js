@@ -1,14 +1,14 @@
 // Shared contracts. Agreed in week 1 and frozen: every layer codes against these.
 // (JSDoc instead of TypeScript: the same shapes, checked by the editor.)
 
-/** @typedef {'cube'|'sphere'|'cone'|'cylinder'|'rod'|'heart'} Shape */
+/** @typedef {'cube'|'sphere'|'cone'|'cylinder'|'rod'|'heart'|'wedge'|'pyramid'} Shape */
 /** @typedef {[number, number, number]} Vec3 */
 /** @typedef {'mouse'|'keyboard'|'voice'|'gesture'|'ai'} Source */
 
 /**
  * Plain data: what gets saved, undone and sent to an LLM later.
  * @typedef {object} SceneObject
- * @property {string} id         'cube-1', 'heart-2'
+ * @property {string} id         'cube-1', 'heart-2', or a named part of a group: 'house-1/roof'
  * @property {Shape} shape
  * @property {Vec3} position
  * @property {Vec3} rotation     radians (Euler XYZ)
@@ -25,6 +25,19 @@
  * @typedef {object} MeshData
  * @property {number[] | Float32Array} positions
  * @property {Shading} shading
+ * @property {Deform[]} [deform]   bend / lattice on top of the points (stays editable)
+ */
+
+/**
+ * @typedef {{ t: number, offset: Vec3, pinned?: boolean }} BendPoint  t: 0 = bottom, 1 = top; offset from the straight line
+ * @typedef {{ type: 'bend', axis: 'x'|'y'|'z', mode: 'soft'|'hard', follow: boolean, points: BendPoint[] }} Bend
+ * @typedef {{ type: 'lattice', res: Vec3, mode: 'soft'|'hard', offsets: number[] }} Lattice
+ * @typedef {Bend | Lattice} Deform   in the object's own space
+ */
+
+/**
+ * One shape of a prefab or an AI build, in metres (see src/prefabs/parts.js).
+ * @typedef {{ name: string, shape: Shape, size: Vec3, at: Vec3, rotate?: Vec3, color: string, mesh?: MeshData }} Part
  */
 
 /** @typedef {Pick<SceneObject, 'position'|'rotation'|'scale'>} Transform */
@@ -33,8 +46,9 @@
 /**
  * What any input wants to happen (mouse, voice, gesture all emit these).
  * @typedef {{ type: 'add', shape: Shape, color?: string }
- *   | { type: 'delete', id: string }
- *   | { type: 'select', id: string | null }
+ *   | { type: 'build', name: string, parts: Part[], at?: 'free' | Vec3, nearId?: string, side?: string | null }
+ *   | { type: 'delete', id: string, only?: boolean }   only = just this part, not its whole group
+ *   | { type: 'select', id: string | null, part?: boolean }
  *   | { type: 'copy' }
  *   | { type: 'cut' }
  *   | { type: 'paste' }
@@ -43,8 +57,9 @@
  *   | { type: 'ungroup' }
  *   | { type: 'transform', id: string, before: Transform, after: Transform }
  *   | { type: 'transformMany', mode: 'translate'|'rotate'|'scale', changes: {id: string, before: Transform, after: Transform}[] }
- *   | { type: 'setColor', id: string, color: string }
+ *   | { type: 'setColor', id: string, color: string, only?: boolean }
  *   | { type: 'editMesh', id: string, before: MeshData | null, after: MeshData | null, label?: string }
+ *   | { type: 'editDeform', id: string, before: Deform[], after: Deform[], label?: string }
  *   | { type: 'clear' }
  *   | { type: 'zoom', factor: number }
  *   | { type: 'orbit', degrees: number }
@@ -62,7 +77,7 @@
  */
 
 /** @type {readonly Shape[]} */
-export const SHAPES = ['cube', 'sphere', 'cone', 'cylinder', 'rod', 'heart'];
+export const SHAPES = ['cube', 'sphere', 'cone', 'cylinder', 'rod', 'heart', 'wedge', 'pyramid'];
 
 /** Button text from the mockup's Models row. */
 export const SHAPE_LABELS = {
@@ -72,6 +87,8 @@ export const SHAPE_LABELS = {
   cylinder: 'cyl',
   rod: 'rod',
   heart: 'heart',
+  wedge: 'wedge',
+  pyramid: 'pyramid',
 };
 
 /** The 8 fixed swatches from the mockup. */

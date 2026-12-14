@@ -20,6 +20,8 @@ import { initChatPanel } from './ui/chatPanel.js';
 import { initContextMenu } from './ui/contextMenu.js';
 import { initEditMode, onEditModeChange, isActive as isEditing, editing } from './scene/editMode.js';
 import { initEditPanel } from './ui/editPanel.js';
+import { initPrefabPanel } from './ui/prefabPanel.js';
+import * as groups from './scene/groups.js';
 
 const MODE_NAMES = { translate: 'Move', rotate: 'Rotate', scale: 'Scale' };
 
@@ -35,6 +37,7 @@ initInputMode();
 initShortcuts();
 initEditMode();
 initEditPanel();
+initPrefabPanel();
 
 // Gestures: every camera frame goes to the recognizer (or the recorder while recording)
 gestureStore.initStore();
@@ -52,12 +55,15 @@ const refreshStatus = () => {
   const id = getSelected();
   const mode = `Gizmo: ${MODE_NAMES[getMode()]} · W move · E rotate · R scale`;
   const count = getSelectedAll().length;
+  const group = id && groups.idFor(id);
 
   if (isEditing()) {
-    return setBaseStatus(`Editing ${editing()} · click points to reshape · O soft drag · Ctrl+Z undo · Tab / Esc done`);
+    return setBaseStatus(`Editing ${editing()} · 1 points · 2 bend · 3 lattice · W / E / R · P pin · Ctrl+Z undo · Tab / Esc done`);
   }
 
-  setBaseStatus(count > 1
+  setBaseStatus(group && count === groups.members(group).length
+    ? `Selected ${group} (${count} parts) · double-click picks one part · ${mode}`
+    : count > 1
     ? `Selected ${count} objects · W move · E rotate · R scale · Ctrl+C/X/V · Del delete`
     : id
       ? `Selected ${id} · ${mode} · F focus · Del delete`

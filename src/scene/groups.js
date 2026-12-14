@@ -11,12 +11,23 @@ const groupMap = new Map();
 /** @type {Map<string, string>} */
 const memberToGroup = new Map();
 
-let nextNumber = 1;
+/** Per-name counters: group-1, group-2 ..., house-1, house-2 ... */
+const counters = {};
 
-// Generate a unique group ID
-export function newId() {
-  return `group-${nextNumber++}`;
+// Generate a unique group ID ("group-1", or "house-1" for a prefab or AI build)
+export function newId(base = 'group') {
+  counters[base] = (counters[base] ?? 0) + 1;
+  return `${base}-${counters[base]}`;
 }
+
+// Does this group exist?
+export const has = (id) => groupMap.has(id);
+
+// All members of a group
+export const members = (id) => [...(groupMap.get(id) ?? [])];
+
+// Every group with its members, oldest first
+export const list = () => [...groupMap].map(([id, m]) => ({ id, members: [...m] }));
 
 // Get the group ID of an object
 export function idFor(objectId) {
@@ -80,10 +91,10 @@ export function set(id, members) {
     memberToGroup.set(member, id);
   }
 
-  const num = /^group-(\d+)$/.exec(id);
+  const num = /^(.+)-(\d+)$/.exec(id);
 
   if (num) {
-    nextNumber = Math.max(nextNumber, Number(num[1]) + 1);
+    counters[num[1]] = Math.max(counters[num[1]] ?? 0, Number(num[2]));
   }
 }
 
@@ -114,7 +125,7 @@ export function serialize(validIds) {
 export function clear() {
   groupMap.clear();
   memberToGroup.clear();
-  nextNumber = 1;
+  for (const key of Object.keys(counters)) delete counters[key];
 }
 
 // Restore groups from saved data

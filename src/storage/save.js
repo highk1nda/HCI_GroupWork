@@ -151,7 +151,13 @@ function validate(data) {
       rotation: o.rotation,
       scale: o.scale,
       color: o.color.toLowerCase(),
-      ...(o.mesh && { mesh: { positions: o.mesh.positions, shading: o.mesh.shading } })
+      ...(o.mesh && {
+        mesh: {
+          positions: o.mesh.positions,
+          shading: o.mesh.shading,
+          ...(o.mesh.deform?.length && { deform: o.mesh.deform })
+        }
+      })
     };
   });
 
@@ -170,7 +176,8 @@ function validate(data) {
     if (
       !g ||
       typeof g.id !== 'string' ||
-      !/^group-[1-9]\d*$/.test(g.id) ||
+      !/^[a-z0-9][a-z0-9-]*-[1-9]\d*$/.test(g.id) ||
+      ids.has(g.id) ||
       groupIds.has(g.id) ||
       !Array.isArray(g.members) ||
       g.members.length < 2 ||

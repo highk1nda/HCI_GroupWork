@@ -4,6 +4,7 @@ import { PROVIDERS } from '../ai/providers.js';
 import { describeAction } from '../ai/validate.js';
 import * as voice from '../input/voice.js';
 import { mountProviderSwitch } from './providerSwitch.js';
+import { saveGroup } from './prefabPanel.js';
 
 // AI assistant chat panel, docked right-middle of the workspace. Typing and the mic
 // both call send() -> handle(text, source): premade commands first, then the AI picked in the
@@ -128,7 +129,7 @@ async function send(text, { spoken = false, alternatives = [] } = {}) {
   const settings = aiSwitch.getSettings();
   try {
     const r = await handle(text, spoken ? 'voice' : 'ai', { signal: request.signal, alternatives, settings });
-    Object.assign(pending, { text: r.reply, actions: r.actions, path: r.path, ms: r.ms, fellBack: r.fellBack, pending: false });
+    Object.assign(pending, { text: r.reply, actions: r.actions, path: r.path, ms: r.ms, fellBack: r.fellBack, built: r.built, pending: false });
     if (PROVIDERS[r.path]) aiSwitch.markResult(r.path, true);
   } catch (err) {
     Object.assign(pending, { role: 'system', text: err.message, pending: false });
@@ -205,6 +206,21 @@ function render() {
       }
       line.append(describeAction(a));
       li.append(line);
+    }
+    // an AI build that looks right can be kept: next time it's instant and needs no AI
+    for (const groupId of m.built ?? []) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chat-chip';
+      const done = m.saved?.includes(groupId);
+      b.textContent = done ? 'Saved as prefab ✓' : 'Save as prefab';
+      b.disabled = !!done;
+      b.addEventListener('click', () => {
+        if (!saveGroup(groupId)) return;
+        m.saved = [...(m.saved ?? []), groupId];
+        render();
+      });
+      li.append(b);
     }
     if (m.path && m.role === 'ai') {
       // which AI answered and how long it took, "fallback" if the chosen one was skipped

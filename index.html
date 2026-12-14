@@ -70,7 +70,7 @@
           <div>
             <strong>Mouse + keyboard</strong>
             <p>LMB drag to rotate · wheel to zoom · click to select</p>
-            <p class="keys">Add a model with the toolbar or keys <kbd>1</kbd>–<kbd>6</kbd></p>
+            <p class="keys">Add a model with the toolbar or keys <kbd>1</kbd>–<kbd>8</kbd></p>
           </div>
         </div>
 
@@ -87,14 +87,79 @@
         <section class="card group edit-panel" id="edit-panel" aria-labelledby="edit-title" hidden>
           <h2 id="edit-title">Edit shape <span id="edit-target"></span></h2>
           <p class="edit-hint" id="edit-hint"></p>
-          <label class="edit-line" title="Nearby points follow the ones you drag, so the shape bends (O)">
-            <input type="checkbox" id="edit-soft" /> Soft drag <kbd>O</kbd>
-          </label>
-          <label class="edit-line" id="edit-reach">
-            Reach
-            <input type="range" id="edit-radius" min="0.1" max="3" step="0.05" />
-            <output id="edit-radius-value"></output>
-          </label>
+          <div class="row" role="group" aria-label="Mode">
+            <span class="edit-label">Mode</span>
+            <button type="button" data-mode="points" title="Move the points of the shape (1)">Points</button>
+            <button type="button" data-mode="bend" title="Bend it along a line (2)">Bend</button>
+            <button type="button" data-mode="lattice" title="A box of handles around it (3)">Lattice</button>
+          </div>
+          <div class="row" role="group" aria-label="Soft or hard" title="How the shape bends between the handles">
+            <span class="edit-label">Shape</span>
+            <button type="button" data-style="soft">Soft</button>
+            <button type="button" data-style="hard">Hard</button>
+          </div>
+
+          <div class="edit-section" data-for="points">
+            <label class="edit-line" title="Nearby points follow the ones you drag, so the shape bends (O)">
+              <input type="checkbox" id="edit-soft" /> Soft drag <kbd>O</kbd>
+            </label>
+            <label class="edit-line" id="edit-reach">
+              Reach
+              <input type="range" id="edit-radius" min="0.1" max="3" step="0.05" />
+              <output id="edit-radius-value"></output>
+            </label>
+            <div class="edit-line">
+              <label title="Soft drag spreads along the surface, not across gaps"><input type="checkbox" id="edit-connected" /> Connected only</label>
+              <label>
+                Falloff
+                <select id="edit-curve">
+                  <option value="smooth">Smooth</option>
+                  <option value="linear">Linear</option>
+                  <option value="sharp">Sharp</option>
+                  <option value="constant">Constant</option>
+                </select>
+              </label>
+            </div>
+            <div class="row" role="group" aria-label="Select">
+              <span class="edit-label">Select</span>
+              <button type="button" data-select="top">Top</button>
+              <button type="button" data-select="bottom">Bottom</button>
+              <button type="button" data-select="ring" title="The row in the middle">Ring</button>
+              <button type="button" class="edit-pin" title="Pinned points never move (P)">Pin</button>
+            </div>
+            <div class="row" role="group" aria-label="Detail" title="How many dots are shown; the shape stays the same">
+              <span class="edit-label">Detail</span>
+              <button type="button" data-detail="low">Low</button>
+              <button type="button" data-detail="high">High</button>
+            </div>
+          </div>
+
+          <div class="edit-section" data-for="bend">
+            <div class="row">
+              <label class="edit-label">
+                Axis
+                <select id="edit-axis">
+                  <option value="y">Y</option>
+                  <option value="x">X</option>
+                  <option value="z">Z</option>
+                </select>
+              </label>
+              <button type="button" id="edit-add" title="Add a point to the line (+), or click the line">+ Add point</button>
+              <button type="button" class="edit-pin" title="Pinned points never move (P)">Pin</button>
+            </div>
+            <label class="edit-line"><input type="checkbox" id="edit-follow" /> Keep slices square to the curve</label>
+          </div>
+
+          <div class="edit-section" data-for="lattice">
+            <div class="row" role="group" aria-label="Handles per side">
+              <span class="edit-label">Handles</span>
+              <button type="button" data-res="2">2</button>
+              <button type="button" data-res="3">3</button>
+              <button type="button" data-res="4">4</button>
+              <span class="edit-label">per side</span>
+            </div>
+          </div>
+
           <div class="row" role="group" aria-label="Edges">
             <span class="edit-label">Edges</span>
             <button type="button" data-shading="flat">Sharp</button>
@@ -102,6 +167,7 @@
             <button type="button" data-shading="smooth">Smooth</button>
           </div>
           <div class="row">
+            <button type="button" id="edit-apply" class="quiet" title="Bake the bend and lattice into the points">Apply</button>
             <button type="button" id="edit-reset" class="quiet" title="Back to the original shape (undoable)">Reset shape</button>
             <button type="button" id="edit-done" title="Leave edit mode (Tab / Esc)">Done</button>
           </div>
@@ -141,6 +207,10 @@
             Ungroup
           </button>
 
+          <button type="button" role="menuitem" data-action="savePrefab">
+            Save as prefab
+          </button>
+
           <!-- Separator -->
           <div class="context-divider" role="separator"></div>
 
@@ -175,6 +245,8 @@
 
     <dialog class="card cam-dialog" id="cam-dialog" aria-label="Camera source"></dialog>
     <dialog class="card hand-dialog" id="hand-dialog" aria-label="Hand settings"></dialog>
+    <dialog class="card prefab-dialog" id="prefab-dialog" aria-label="Prefabs"></dialog>
+    <input type="file" id="prefab-input" accept=".json,application/json" hidden />
     <input type="file" id="gesture-input" accept=".json,application/json" hidden />
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <input type="file" id="load-input" accept=".json,application/json" hidden />

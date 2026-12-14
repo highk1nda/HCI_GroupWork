@@ -1,5 +1,5 @@
 import { PALETTE } from '../types.js';
-import { resolveTarget } from './normalize.js';
+import { resolveTarget, resolveNamed } from './normalize.js';
 import { refWords } from './validate.js';
 
 // Before anything runs: work out WHICH object every "it" / "the red cube" / "new:0" means,
@@ -11,17 +11,18 @@ const VERB = { color: 'color', scale: 'scale', rotate: 'rotate', move: 'move', d
 
 /**
  * @param {object[]} actions  validated actions (validateActions)
- * @param {{ objects: { id: string, shape: string, color: string }[], selectedId: string | null }} scene
+ * @param {{ objects: { id: string, shape: string, color: string }[], selectedId: string | null, groups?: { id: string, members: string[] }[] }} scene
  * @returns {{ steps: object[], error: string | null }}
  *   steps: the actions with `id` / `ids` / `nearId` filled in ("new#0" = made by this sentence)
  */
 export function planActions(actions, scene) {
   let list = scene.objects.map((o) => ({ id: o.id, shape: o.shape, color: String(o.color).toLowerCase() }));
+  let groups = scene.groups ?? [];
   let selectedId = scene.selectedId;
   const created = [];
   const createdInfo = {};
   const gone = new Set(); // ids deleted earlier in this sentence
-  const ctx = () => ({ objects: list, selectedId, created: created.filter((id) => !gone.has(id)), createdInfo });
+  const ctx = () => ({ objects: list, groups, selectedId, created: created.filter((id) => !gone.has(id)), createdInfo });
   const steps = [];
 
   const find = (ref, op) => {
@@ -34,17 +35,18 @@ export function planActions(actions, scene) {
 
   for (const a of actions) {
     const step = { ...a };
-    if (a.op === 'add') {
+    if (a.op === 'add' || a.op === 'prefab' || a.op === 'build') {
       if (a.near) {
         const r = find(a.near, 'move');
         if (r.error) return { steps: [], error: r.error };
         step.nearId = r.id;
       }
+      const named = a.op === 'add' ? null : { name: a.group, parts: a.parts.map((p) => p.name) };
       step.ids = [];
       for (let k = 0; k < a.count; k++) {
         const id = `new#${created.length}`;
         created.push(id);
-        createdInfo[id] = { shape: a.shape, color: a.color ?? null };
+        createdInfo[id] = { shape: a.shape, color: a.color ?? null, ...named };
         step.ids.push(id);
       }
       selectedId = step.ids.at(-1);
@@ -58,6 +60,15 @@ export function planActions(actions, scene) {
     } else if (a.target) {
       const r = find(a.target, a.op);
       if (r.error) return { steps: [], error: r.error };
+      // "the windows" can be several parts: the same step for each of them
+      if (a.target.ref === 'named' && !a.near && a.op !== 'select' && a.op !== 'focus') {
+        const ids = resolveNamed(a.target, ctx());
+        if (ids.length > 1) {
+          steps.push(...ids.map((id) => ({ ...step, id })));
+          if (a.op === 'delete') forget(ids);
+          continue;
+        }
+      }
       step.id = r.id;
       if (a.near) {
         const n = find(a.near, 'move');
@@ -79,6 +90,8 @@ export function planActions(actions, scene) {
   return { steps, error: null };
 
   function forget(ids) {
+    ids = ids.flatMap((id) => [id, ...(groups.find((g) => g.id === id)?.members ?? [])]);
+    groups = groups.filter((g) => !ids.includes(g.id)).map((g) => ({ ...g, members: g.members.filter((m) => !ids.includes(m)) }));
     list = list.filter((o) => !ids.includes(o.id));
     ids.forEach((id) => gone.add(id));
     if (ids.includes(selectedId)) selectedId = null;

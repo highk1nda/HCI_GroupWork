@@ -23,10 +23,12 @@ const NUMBER_WORDS = {
 export const SHAPE_SYNONYMS = {
   cube: 'cube', cubes: 'cube', box: 'cube', boxes: 'cube', square: 'cube', squares: 'cube', block: 'cube', blocks: 'cube',
   sphere: 'sphere', spheres: 'sphere', ball: 'sphere', balls: 'sphere', circle: 'sphere', circles: 'sphere', orb: 'sphere', orbs: 'sphere', globe: 'sphere', globes: 'sphere',
-  cone: 'cone', cones: 'cone', pyramid: 'cone', pyramids: 'cone', triangle: 'cone', triangles: 'cone',
+  cone: 'cone', cones: 'cone', triangle: 'cone', triangles: 'cone',
   cylinder: 'cylinder', cylinders: 'cylinder', can: 'cylinder', cans: 'cylinder', tube: 'cylinder', tubes: 'cylinder',
   rod: 'rod', rods: 'rod', stick: 'rod', sticks: 'rod', pole: 'rod', poles: 'rod', bar: 'rod', bars: 'rod',
   heart: 'heart', hearts: 'heart', love: 'heart',
+  wedge: 'wedge', wedges: 'wedge', ramp: 'wedge', ramps: 'wedge', prism: 'wedge', prisms: 'wedge',
+  pyramid: 'pyramid', pyramids: 'pyramid',
 };
 
 /** Verb synonyms -> one verb per command. "make" and "turn" stay: they can mean add/color/rotate. */
@@ -103,7 +105,7 @@ export function normalize(text) {
 const CLAUSE_STARTS = new Set([
   'add', 'make', 'color', 'turn', 'change', 'set', 'scale', 'resize', 'bigger', 'smaller', 'rotate', 'spin', 'move', 'push',
   'slide', 'shift', 'lift', 'raise', 'lower', 'drop', 'delete', 'select', 'pick', 'choose', 'deselect', 'undo', 'redo', 'save',
-  'clear', 'zoom', 'orbit', 'focus', 'put', 'new', 'give', 'it', 'then', 'also',
+  'clear', 'zoom', 'orbit', 'focus', 'put', 'new', 'build', 'draw', 'give', 'it', 'then', 'also',
 ]);
 
 /**
@@ -150,9 +152,11 @@ export function splitClauses(text) {
 
 /**
  * @typedef {{ ref: 'it' } | { ref: 'selected' } | { ref: 'id', id: string } | { ref: 'new', index: number }
- *   | { ref: 'shape', shape: string, color?: string }} Ref
+ *   | { ref: 'shape', shape: string, color?: string } | { ref: 'named', name: string, of?: string }} Ref
  *   it       = made earlier in this sentence, else the selection, else the newest object
  *   shape    = "the (red) cube": the only match; several -> the selected one, else the newest
+ *              (loose objects first: "the cone" means a cone, not the roof of the tower)
+ *   named    = "the house", "the roof", "the roof of the house" (groups and their parts)
  */
 
 /**
@@ -160,7 +164,8 @@ export function splitClauses(text) {
  * @property {{ id: string, shape: string, color: string }[]} objects   current scene, oldest first
  * @property {string | null} selectedId
  * @property {string[]} created   ids made earlier in this sentence (placeholders while planning)
- * @property {Record<string, { shape: string, color: string }>} [createdInfo]   shape + hex of those
+ * @property {Record<string, { shape: string, color: string, name?: string, parts?: string[] }>} [createdInfo]   shape + hex of those
+ * @property {{ id: string, members: string[] }[]} [groups]   house-1 with its parts, oldest first
  */
 
 /**
@@ -171,10 +176,12 @@ export function splitClauses(text) {
 export function resolveTarget(ref, ctx) {
   const list = ctx.objects ?? [];
   const created = ctx.created ?? [];
-  const exists = (id) => created.includes(id) || list.some((o) => o.id === id);
+  const groups = ctx.groups ?? [];
+  const exists = (id) => created.includes(id) || list.some((o) => o.id === id) || groups.some((g) => g.id === id);
+  const whole = (id) => groups.find((g) => g.members.includes(id))?.id ?? id; // a part -> its group
   switch (ref?.ref) {
     case 'it':
-      return created.at(-1) ?? (ctx.selectedId && exists(ctx.selectedId) ? ctx.selectedId : null) ?? list.at(-1)?.id ?? null;
+      return created.at(-1) ?? (ctx.selectedId && exists(ctx.selectedId) ? ctx.selectedId : null) ?? (list.length ? whole(list.at(-1).id) : null);
     case 'selected':
       return ctx.selectedId && exists(ctx.selectedId) ? ctx.selectedId : null;
     case 'new':
@@ -186,15 +193,53 @@ export function resolveTarget(ref, ctx) {
       // objects made earlier in this sentence count too (as "shape:color" placeholders while planning)
       const pending = created.filter((id) => ctx.createdInfo?.[id]?.shape === ref.shape && (!hex || ctx.createdInfo[id].color === hex));
       const matches = list.filter((o) => o.shape === ref.shape && (!hex || o.color.toLowerCase() === hex)).map((o) => o.id);
-      const all = [...matches, ...pending];
+      const loose = [...matches.filter((id) => !id.includes('/')), ...pending];
+      const all = loose.length ? loose : matches;
       if (!all.length) return null;
       if (all.length === 1) return all[0];
       if (ctx.selectedId && all.includes(ctx.selectedId)) return ctx.selectedId;
       return all.at(-1);
     }
+    case 'named':
+      return resolveNamed(ref, ctx)[0] ?? null;
     default:
       return null;
   }
+}
+
+/** Parts called `name`: exactly, as singular / plural, or numbered ("window" -> window-0-l, window-0-r). */
+function matchParts(parts, name) {
+  const one = name.replace(/s$/, '');
+  for (const n of [name, `${name}s`, one]) if (parts.includes(n)) return [n];
+  return parts.filter((p) => p.startsWith(`${one}-`));
+}
+
+/**
+ * "house" -> [house-1]; "roof" / "roof of house" -> [house-1/roof]; "windows" -> all of them.
+ * Several houses: the selected one, else the newest. [] = there is none.
+ * @param {{ name: string, of?: string }} ref
+ * @param {RefContext} ctx
+ * @returns {string[]}
+ */
+export function resolveNamed({ name, of }, ctx) {
+  const things = (ctx.groups ?? []).map((g) => ({
+    id: g.id,
+    base: g.id.replace(/-\d+$/, ''),
+    parts: g.members.filter((m) => m.startsWith(`${g.id}/`)).map((m) => m.slice(g.id.length + 1)),
+  }));
+  for (const id of ctx.created ?? []) {
+    const info = ctx.createdInfo?.[id];
+    if (info?.name) things.push({ id, base: info.name, parts: info.parts ?? [] });
+  }
+  const called = (n) => things.filter((t) => t.id === n || t.base === n || t.base === n.replace(/s$/, ''));
+  const best = (list) => list.find((t) => ctx.selectedId === t.id || ctx.selectedId?.startsWith(`${t.id}/`)) ?? list.at(-1);
+  if (!of) {
+    const thing = best(called(name));
+    if (thing) return [thing.id];
+  }
+  const owners = (of ? called(of) : things).filter((t) => matchParts(t.parts, name).length);
+  const owner = best(owners);
+  return owner ? matchParts(owner.parts, name).map((p) => `${owner.id}/${p}`) : [];
 }
 
 /** Is this word one of our 8 color names? */

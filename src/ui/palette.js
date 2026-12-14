@@ -20,7 +20,7 @@ export function initPalette() {
     btn.addEventListener('click', () => {
       const id = selection.get();
       if (id) {
-        dispatch({ type: 'setColor', id, color: hex }, 'mouse');
+        dispatch({ type: 'setColor', id, color: hex, only: selection.isPart() }, 'mouse');
       } else {
         objects.setDefaultColor(hex);
         flashStatus(`New objects will be ${name}`);

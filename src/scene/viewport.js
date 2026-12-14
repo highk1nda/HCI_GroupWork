@@ -137,9 +137,10 @@ export function onZoomChange(fn) {
   fn(zoomPercent());
 }
 
-/** Glide the camera so the object fills the view (F key). @param {THREE.Object3D} object */
+/** Glide the camera so the object (or several) fills the view (F key). @param {THREE.Object3D | THREE.Object3D[]} object */
 export function focusOn(object) {
-  const box = new THREE.Box3().setFromObject(object);
+  const box = new THREE.Box3();
+  for (const o of [object].flat()) box.expandByObject(o);
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3()).length();
   const distance = THREE.MathUtils.clamp(size * 2.2, MIN_DISTANCE + 0.5, MAX_DISTANCE);

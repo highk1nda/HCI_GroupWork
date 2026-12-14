@@ -23,11 +23,32 @@ Every sentence goes through the same `handle(text, source)` (`src/ai/handle.js`)
 2. **Premade commands** run instantly, offline and free, also several in one sentence:
    "add 3 blue cones", "add a cube and make it red", "add a heart, paint it purple and rotate it 90 degrees",
    "make it twice as big", "move it 2 left", "delete all cubes", "undo", "zoom in".
+   Ready-made objects too: "add a big red house with 2 floors", "add a table with four chairs",
+   "put a tree next to the house", "make the roof green", "remove the chimney".
 3. **Anything else** goes to the AI as a whole sentence, e.g. "make the biggest sphere green",
-   "line up three cubes in a row".
+   "line up three cubes in a row", or builds something new from parts: "build a castle".
 
 One sentence = one undo step, labelled with the sentence in Past actions. If the AI's answer has an invalid
 step, or creates objects you didn't ask for, nothing runs and the chat says why.
+
+### Prefabs (ready-made objects)
+
+The **Prefabs** button lists them: house, table, chair, dining set, tree, pine, snowman, car, lamp post,
+bench, fence, tower, rocket. Each one is a group of parts; double-click picks a single part.
+They are written in code in `src/prefabs/`.
+
+Build something (or let the AI do it), select the group and click **Save as prefab**: from then on
+"add a castle" works without AI. Saved prefabs live in the browser (`localStorage` key `demo3d.prefabs`);
+Export / Import moves them to another computer. To share one with the whole team, put the exported file
+in `prefabs/` ([prefabs/README.md](prefabs/README.md)).
+
+After pulling a change to `bridge/schema.json`, restart `bridge.py`: it reads the file only at startup.
+
+### Editing a shape
+
+Select one object and press **Tab**. **1** Points, **2** Bend (a line through the object),
+**3** Lattice (a box of handles), each soft or hard. **P** pins, **+** adds a bend point,
+Shift + drag selects a box, *Apply* bakes the result into the points.
 
 ### Choosing the AI
 

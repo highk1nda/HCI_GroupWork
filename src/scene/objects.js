@@ -5,6 +5,7 @@ import { scene } from './viewport.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { geometryFor, restHeight, createMaterial, editableBase } from './presets.js';
 import { CREASE_ANGLE } from './meshMath.js';
+import { applyDeform } from './deform/stack.js';
 
 /** Registry: id -> mesh. Commands only call these functions, so undo can rebuild from plain data. */
 /** @type {Map<string, THREE.Mesh>} */
@@ -63,6 +64,8 @@ export function newData(shape, color) {
 function spawnPosition(shape) {
   const y = restHeight(shape);
   const taken = meshList().map((m) => m.position);
+  // big things (a house) also block the spots under them, not only the one at their centre
+  const boxes = meshList().map((m) => new THREE.Box3().setFromObject(m).expandByScalar(0.5));
   const step = 1.5;
   // ring 0 = the center, ring 1 = the 8 spots around it, ring 2 = the next square out, ...
   for (let ring = 0; ring < 10; ring++) {
@@ -76,7 +79,8 @@ function spawnPosition(shape) {
     spots.sort((a, b) => Math.hypot(...a) - Math.hypot(...b) || b[0] - a[0]);
     for (const [x, z] of spots) {
       // free = no object within 1.1 units on the floor
-      if (taken.every((p) => Math.hypot(p.x - x, p.z - z) > 1.1)) return [x, y, z];
+      if (taken.some((p) => Math.hypot(p.x - x, p.z - z) <= 1.1)) continue;
+      if (boxes.every((b) => x <= b.min.x || x >= b.max.x || z <= b.min.z || z >= b.max.z)) return [x, y, z];
     }
   }
   return [0, y, 0];
@@ -96,7 +100,8 @@ export function create(data) {
   if (data.mesh) applyMeshData(mesh, data.mesh);
 
   // keep counters ahead of any id we see (redo, restore, load)
-  const n = Number(data.id.split('-').pop());
+  // (not from parts: "house-1/leg-4" says nothing about cube-4)
+  const n = data.id.includes('/') ? NaN : Number(data.id.split('-').pop());
   if (Number.isFinite(n)) counters[data.shape] = Math.max(counters[data.shape] ?? 0, n);
 
   emit('add', data.id);
@@ -136,7 +141,10 @@ export function toData(id) {
   };
   // only edited shapes carry their vertices; untouched presets stay tiny
   const md = mesh.userData.meshData;
-  if (md) data.mesh = { positions: Array.from(md.positions, round), shading: md.shading };
+  if (md) {
+    data.mesh = { positions: Array.from(md.positions, round), shading: md.shading };
+    if (md.deform) data.mesh.deform = JSON.parse(JSON.stringify(md.deform), (_, v) => (typeof v === 'number' ? round(v) : v));
+  }
   return data;
 }
 
@@ -170,7 +178,9 @@ export function setColor(id, color) {
 //   flat   = every triangle lit on its own (hard edges everywhere)
 //   smooth = normals averaged over neighbours (looks rounded)
 //   auto   = hard where faces meet at more than CREASE_ANGLE, smooth elsewhere
-// meshData ({ positions, shading }) is what gets saved and undone; it stays null
+// On top of the cage come the deform settings (bend, then lattice, see deform/stack.js). They only
+// change what is drawn; the cage keeps its own points, so a bend stays editable.
+// meshData ({ positions, shading, deform? }) is what gets saved and undone; it stays null
 // until an edit is committed, so "just looking" in edit mode changes nothing.
 
 /**
@@ -188,6 +198,11 @@ export function getCage(id) {
   return mesh.userData.cage;
 }
 
+/** The cage's points before any edit (its rows of points). */
+export function baseCagePositions(id) {
+  return editableBase(meshes.get(id).userData.shape).attributes.position.array;
+}
+
 /** Redraw after the cage's vertices were moved (live preview while dragging). */
 export function refreshShape(id) {
   const mesh = meshes.get(id);
@@ -200,7 +215,53 @@ export function refreshShape(id) {
 /** Copy of the committed edit, or null for an untouched preset. @returns {import('../types.js').MeshData | null} */
 export function getMeshData(id) {
   const md = meshes.get(id)?.userData.meshData;
-  return md ? { positions: md.positions.slice(), shading: md.shading } : null;
+  if (!md) return null;
+  return { positions: md.positions.slice(), shading: md.shading, ...(md.deform && { deform: structuredClone(md.deform) }) };
+}
+
+/** Committed bend / lattice settings ([] = none). @returns {import('../types.js').Deform[]} */
+export function getDeform(id) {
+  return structuredClone(meshes.get(id)?.userData.meshData?.deform ?? []);
+}
+
+/** Set the bend / lattice settings, keep the points. Used by the EditDeform command. @param {import('../types.js').Deform[]} deform */
+export function setDeform(id, deform) {
+  const mesh = meshes.get(id);
+  if (!mesh) return;
+  const md = mesh.userData.meshData;
+  const base = editableBase(mesh.userData.shape).attributes.position.array;
+  const positions = md?.positions ?? base;
+  const shading = md?.shading ?? 'auto';
+  mesh.userData.preview = null;
+  // nothing left that differs from the preset: back to the plain preset
+  const plain = !deform.length && shading === 'auto' && base.every((v, i) => Math.abs(v - positions[i]) < 1e-6);
+  applyMeshData(mesh, plain ? null : { positions, shading, deform });
+  emit('update', id);
+}
+
+/** Show other deform settings without committing them (while a handle is dragged). null = stop. */
+export function previewDeform(id, deform) {
+  const mesh = meshes.get(id);
+  if (!mesh) return;
+  getCage(id);
+  mesh.userData.preview = deform;
+  rebuildDisplay(mesh);
+  emit('update', id);
+}
+
+/** Edit mode: show the shape only up to one step of the stack. @param {'cage'|'bend'|'all'} stage */
+export function setStage(id, stage) {
+  const mesh = meshes.get(id);
+  if (!mesh || (mesh.userData.stage ?? 'all') === stage) return;
+  mesh.userData.stage = stage;
+  if (mesh.userData.cage) rebuildDisplay(mesh);
+  emit('update', id);
+}
+
+/** The cage's points after one step of the stack (with the preview, if there is one). @returns {Float32Array} */
+export function shapedPositions(id, stage = 'all') {
+  const { preview, meshData } = meshes.get(id).userData;
+  return applyDeform(getCage(id).attributes.position.array, preview ?? meshData?.deform ?? [], stage);
 }
 
 /** Current edge style of an object (presets count as 'auto'). @returns {import('../types.js').Shading} */
@@ -223,7 +284,9 @@ export function setMeshData(id, data) {
 /** Back to the shared preset if nothing was ever committed (called when leaving edit mode). */
 export function releaseCage(id) {
   const mesh = meshes.get(id);
-  if (mesh && !mesh.userData.meshData) applyMeshData(mesh, null);
+  if (!mesh) return;
+  mesh.userData.preview = null;
+  if (!mesh.userData.meshData) applyMeshData(mesh, null);
 }
 
 function applyMeshData(mesh, data) {
@@ -242,7 +305,11 @@ function applyMeshData(mesh, data) {
   }
   pos.array.set(data.positions);
   pos.needsUpdate = true;
-  mesh.userData.meshData = { positions: Float32Array.from(data.positions), shading: data.shading };
+  mesh.userData.meshData = {
+    positions: Float32Array.from(data.positions),
+    shading: data.shading,
+    ...(data.deform?.length && { deform: structuredClone(data.deform) }),
+  };
   rebuildDisplay(mesh);
 }
 
@@ -250,15 +317,22 @@ function applyMeshData(mesh, data) {
 function rebuildDisplay(mesh) {
   const cage = mesh.userData.cage;
   const shading = mesh.userData.meshData?.shading ?? 'auto';
+  const deform = mesh.userData.preview ?? mesh.userData.meshData?.deform ?? [];
+  const stage = mesh.userData.stage ?? 'all';
   const old = mesh.geometry;
+  let shape = cage;
+  if (deform.length && stage !== 'cage') {
+    shape = cage.clone();
+    shape.attributes.position.array.set(applyDeform(cage.attributes.position.array, deform, stage));
+  }
   let display;
   if (shading === 'flat') {
-    display = cage; // the material does the flat look itself
+    display = shape; // the material does the flat look itself
   } else if (shading === 'smooth') {
-    display = cage.clone();
+    display = shape === cage ? cage.clone() : shape;
     display.computeVertexNormals();
   } else {
-    display = toCreasedNormals(cage, THREE.MathUtils.degToRad(CREASE_ANGLE));
+    display = toCreasedNormals(shape, THREE.MathUtils.degToRad(CREASE_ANGLE));
   }
   display.computeBoundingBox();
   display.computeBoundingSphere(); // needed for click picking after the shape changed

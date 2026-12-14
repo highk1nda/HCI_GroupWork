@@ -16,7 +16,7 @@ import { activateMode } from './inputMode.js';
 // "Hand settings" dialog: a big live camera view on the left, and on the right the
 // recorded gestures (one row per shape), recording screens and general settings.
 
-export const SHAPE_NAMES = { cube: 'Cube', sphere: 'Sphere', cone: 'Cone', cylinder: 'Cylinder', rod: 'Rod', heart: 'Heart' };
+export const SHAPE_NAMES = { cube: 'Cube', sphere: 'Sphere', cone: 'Cone', cylinder: 'Cylinder', rod: 'Rod', heart: 'Heart', wedge: 'Wedge', pyramid: 'Pyramid' };
 const POSE_HINTS = {
   cube: 'Square: thumbs and index fingers of both hands make a frame.',
   sphere: 'Circle: fingers of both hands curved, fingertips touching.',
@@ -24,6 +24,8 @@ const POSE_HINTS = {
   cylinder: 'Both palms parallel and upright, as if holding a can.',
   rod: 'Both index fingers in one horizontal line.',
   heart: 'A heart made with both hands.',
+  wedge: 'A roof: fingertips of both hands touching, palms apart.',
+  pyramid: 'Both hands spread, fingertips together pointing up.',
 };
 const RECOMMENDED = 3;
 export const MOTION_INFO = {

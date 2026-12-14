@@ -13,6 +13,7 @@ import { cloneTransform } from '../types.js';
 /** @type {string | null} */
 let selectedId = null;// Stores the last selected object
 let selectedIds = new Set();// Stores all selected objects
+let partOnly = false; // true when one part inside a group was picked (double-click)
 /** @type {GizmoMode} */
 let mode = 'translate';
 /** @type {TransformControls} */
@@ -102,6 +103,7 @@ const emit = () => listeners.forEach((fn) => fn());
 
 export const get = () => selectedId; // id of the selected object, or null
 export const getAll = () => [...selectedIds];// ids of all selected objects
+export const isPart = () => partOnly; // one part inside a group is selected, not the whole group
 export const getMode = () => mode; // current gizmo mode
 
 /**
@@ -211,7 +213,7 @@ export function initSelection() {
   objects.onObjectsChange((event, id) => {
   // Remove deleted objects from the selection
     if (event === 'remove' && selectedIds.has(id)) {
-      setMany(getAll().filter((selected) => objects.has(selected)));
+      apply(getAll().filter((selected) => objects.has(selected)), false);
     }
 
     // Update the orange outline when an object changes
@@ -297,6 +299,13 @@ function initPicking() {
     }
   });
 
+  // Double-click a grouped object: pick just that part ("the roof"), not the whole group.
+  el.addEventListener('dblclick', (e) => {
+    if (paused || e.button !== 0 || e.ctrlKey || e.metaKey || gizmo.axis !== null) return;
+    const id = pick(e);
+    if (id && groups.idFor(id)) dispatch({ type: 'select', id, part: true }, 'mouse');
+  });
+
   // Open the object context menu with right-click.
   el.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -328,16 +337,29 @@ export function set(id) {
   setMany(id ? [id] : []);
 }
 
+/** Select one part of a group on its own (its group stays a group). */
+export function setPart(id) {
+  if (!objects.has(id)) return;
+  apply([id], !!groups.idFor(id));
+}
+
 /**
  * Selects multiple objects and adds orange outlines.
  * The last selected object becomes the primary selection.
  */
 export function setMany(ids) {
-  const valid = groups.expand(ids).filter((id) => objects.has(id));
+  apply(groups.expand(ids).filter((id) => objects.has(id)), false);
+}
+
+/** Make exactly these objects the selection. */
+function apply(valid, part) {
   const previous = getAll();
+  const samePart = part === partOnly;
+  partOnly = part;
 
   // Skip if selection hasn't changed
   if (
+    samePart &&
     valid.length === previous.length &&
     valid.every((id, i) => id === previous[i])
   ) return;

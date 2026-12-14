@@ -1,5 +1,6 @@
-// Keyboard shortcuts: Ctrl+C/V/X/Z/Y/S, 1-6 shapes, W/E/R gizmo, Del, Esc, F focus,
-// Tab edit shape (and inside edit mode: A select all points, O soft drag, Esc done).
+// Keyboard shortcuts: Ctrl+C/V/X/Z/Y/S, 1-8 shapes, W/E/R gizmo, Del, Esc, F focus,
+// Tab edit shape (inside edit mode: 1/2/3 points / bend / lattice, A select all, O soft drag,
+// P pin, + add a bend point, Del remove it, Esc done).
 import { dispatch } from '../intents/dispatcher.js';
 import * as selection from '../scene/selection.js';
 import * as objects from '../scene/objects.js';
@@ -69,7 +70,16 @@ export function initShortcuts() {
       if (key === 'escape') return editMode.exit();
       if (key === 'a') return editMode.toggleAll();
       if (key === 'o') return editMode.setSoft(!editMode.isSoft());
-      if (key === 'delete' || key === 'backspace' || /^\d$/.test(key)) return;
+      if (key === 'p') return editMode.togglePins();
+      if (key === '+' || key === '=') return editMode.addBendPoint();
+      if (key === 'delete' || key === 'backspace') {
+        e.preventDefault();
+        return editMode.removeBendPoints();
+      }
+      if (/^\d$/.test(key)) {
+        const next = editMode.MODES[Number(key) - 1];
+        return next && editMode.setMode(next);
+      }
     }
 
     const shapeIndex = Number(e.key) - 1; // key "1" -> first shape (cube), "2" -> sphere, ...
@@ -90,7 +100,7 @@ export function initShortcuts() {
     } else if (key === 'escape') {
       dispatch({ type: 'select', id: null }, 'keyboard');
     } else if (key === 'f' && id) {
-      focusOn(objects.get(id));
+      focusOn(selection.getAll().map(objects.get));
     }
   });
 }

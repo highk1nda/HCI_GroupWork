@@ -1,4 +1,6 @@
 import { SHAPES, PALETTE } from '../types.js';
+import { validateParts, groupBase } from '../prefabs/parts.js';
+import { findPrefab, cleanParams, expandPrefab } from '../prefabs/registry.js';
 
 // Never trust an answer blindly: parse it carefully, then keep only actions the editor can
 // actually do. Both the rule parser and the AI (Claude or LM Studio) produce the same raw
@@ -6,7 +8,7 @@ import { SHAPES, PALETTE } from '../types.js';
 // unit-tested without any AI.
 
 export const MAX_PER_REQUEST = 10; // new objects per sentence
-export const OPS = ['add', 'color', 'scale', 'rotate', 'move', 'delete', 'select', 'focus', 'zoom', 'orbit', 'undo', 'redo', 'save', 'clear'];
+export const OPS = ['add', 'prefab', 'build', 'color', 'scale', 'rotate', 'move', 'delete', 'select', 'focus', 'zoom', 'orbit', 'undo', 'redo', 'save', 'clear'];
 export const DIRECTIONS = ['left', 'right', 'up', 'down', 'forward', 'back'];
 export const SIDES = ['left', 'right', 'front', 'behind', 'on_top'];
 const COLOR_BY_NAME = Object.fromEntries(PALETTE.map((c) => [c.name, c.hex]));
@@ -58,6 +60,8 @@ const replyFrom = (data) => ({
  *   "cube-2"           -> that id
  *   "red cube", "cube" -> by shape (and color)
  *   "all cube"         -> every cube (delete only)
+ *   "house-1", "house-1/roof" -> a group, one part of it
+ *   "house", "roof", "roof of house" -> by name
  */
 export function parseTargetRef(target) {
   if (target === undefined || target === null || target === '') return { ref: 'it' };
@@ -68,6 +72,9 @@ export function parseTargetRef(target) {
   if (m) return { ref: 'new', index: Number(m[1]) };
   m = t.match(/^([a-z]+)-(\d+)$/);
   if (m && SHAPES.includes(m[1])) return { ref: 'id', id: t };
+  if (/^[a-z][a-z0-9-]*-\d+(\/[a-z0-9-]+)?$/.test(t)) return { ref: 'id', id: t };
+  m = t.match(/^([a-z0-9-]+)(?: of ([a-z0-9-]+))?$/);
+  if (m && !SHAPES.includes(m[1])) return m[2] ? { ref: 'named', name: m[1], of: m[2] } : { ref: 'named', name: m[1] };
   m = t.match(/^(all )?(?:([a-z]+) )?([a-z]+)$/);
   if (m && SHAPES.includes(m[3]) && (!m[2] || COLOR_BY_NAME[m[2]])) {
     const ref = { ref: m[1] ? 'all' : 'shape', shape: m[3] };
@@ -77,10 +84,11 @@ export function parseTargetRef(target) {
   return null;
 }
 
-/** "near" + "side" (place next to another object), or nothing. */
-function placement(a) {
-  if (!a.near || !SIDES.includes(a.side)) return {};
+/** "near" + "side" (place next to another object), or nothing. Builds may leave the side open (null). */
+function placement(a, sideOptional = false) {
+  if (!a.near || (!SIDES.includes(a.side) && !sideOptional)) return {};
   const near = parseTargetRef(a.near);
+  if (near && near.ref !== 'all' && !SIDES.includes(a.side)) return { near, side: null };
   return near && near.ref !== 'all' ? { near, side: a.side } : {};
 }
 
@@ -88,14 +96,19 @@ function placement(a) {
  * Keep only valid actions, with numbers clamped: count 1-10 (at most 10 new objects per
  * sentence), factor / size 0.1-10, degrees -360..360, distance 0-20.
  * Colors become palette hex ('default' -> undefined = the current default color).
- * @returns {{ actions: object[], dropped: number, capped: boolean }}
+ * Prefabs and builds: known name / valid parts (see prefabs/parts.js), expanded to `parts` here.
+ * @returns {{ actions: object[], dropped: number, capped: boolean, problems: string[] }}
  */
 export function validateActions(raw) {
   const actions = [];
   let total = 0;
   let dropped = 0;
   let capped = false;
-  const drop = () => dropped++;
+  const problems = []; // why a build was refused, in words
+  const drop = (why) => {
+    dropped++;
+    if (why) problems.push(why);
+  };
 
   for (const a of Array.isArray(raw) ? raw : []) {
     if (!a || typeof a !== 'object' || !OPS.includes(a.op)) {
@@ -118,6 +131,34 @@ export function validateActions(raw) {
         if (count < asked) capped = true;
         const color = COLOR_BY_NAME[a.color]; // 'default' or anything unknown -> undefined
         actions.push({ op: 'add', shape: a.shape, color, colorName: color ? a.color : 'default', count, ...placement(a) });
+        total += count;
+        break;
+      }
+      case 'prefab':
+      case 'build': {
+        const isBuild = a.op === 'build';
+        const prefab = isBuild ? null : findPrefab(String(a.name ?? ''));
+        if (!isBuild && !prefab) {
+          drop(`there is no prefab called "${a.name}"`);
+          break;
+        }
+        if (total >= MAX_PER_REQUEST) {
+          capped = true;
+          break;
+        }
+        const params = prefab ? cleanParams(prefab, a.params) : {};
+        const { parts, problem } = isBuild ? validateParts(a.parts) : { parts: expandPrefab(prefab, params), problem: null };
+        if (problem) {
+          drop(`the build didn't work: ${problem}`);
+          break;
+        }
+        const asked = isBuild ? 1 : Math.max(1, Math.trunc(Number(a.count)) || 1);
+        const count = Math.min(asked, MAX_PER_REQUEST - total);
+        if (count < asked) capped = true;
+        const group = groupBase(prefab ? prefab.id : a.name);
+        const label = prefab ? prefab.names[0] : group.replace(/-/g, ' ');
+        const at = Array.isArray(a.at) && a.at.length === 3 && a.at.every((v) => Number.isFinite(v) && Math.abs(v) <= 50) ? [a.at[0], Math.max(0, a.at[1]), a.at[2]] : 'free';
+        actions.push({ op: a.op, group, label, params, parts, count, at, ...placement(a, true) });
         total += count;
         break;
       }
@@ -183,7 +224,7 @@ export function validateActions(raw) {
         actions.push({ op: a.op });
     }
   }
-  return { actions, dropped, capped };
+  return { actions, dropped, capped, problems };
 }
 
 const SIDE_WORDS = { left: 'left of', right: 'right of', front: 'in front of', behind: 'behind', on_top: 'on top of' };
@@ -194,6 +235,7 @@ export function refWords(ref) {
   if (ref.ref === 'it' || ref.ref === 'selected') return 'it';
   if (ref.ref === 'new') return 'the new object';
   if (ref.ref === 'id') return ref.id;
+  if (ref.ref === 'named') return `the ${ref.name.replace(/-/g, ' ')}${ref.of ? ` of the ${ref.of.replace(/-/g, ' ')}` : ''}`;
   return `${ref.ref === 'all' ? 'every' : 'the'} ${ref.color ? `${ref.color} ` : ''}${ref.shape}`;
 }
 
@@ -202,6 +244,13 @@ export function describeAction(a) {
   switch (a.op) {
     case 'add':
       return `Add ${a.colorName !== 'default' ? `${a.colorName} ` : ''}${a.shape}${a.count > 1 ? ` ×${a.count}` : ''}${a.near ? ` ${SIDE_WORDS[a.side]} ${refWords(a.near)}` : ''}`;
+    case 'prefab':
+    case 'build': {
+      const settings = Object.entries(a.params).map(([k, v]) => `${k} ${typeof v === 'number' ? +v.toFixed(2) : v}`);
+      const where = a.near ? ` ${a.side ? SIDE_WORDS[a.side] : 'next to'} ${refWords(a.near)}` : '';
+      const extra = a.op === 'build' ? ` (${a.parts.length} parts)` : settings.length ? ` (${settings.join(', ')})` : '';
+      return `${a.op === 'build' ? 'Build' : 'Add'} ${a.label}${a.count > 1 ? ` ×${a.count}` : ''}${extra}${where}`;
+    }
     case 'color':
       return `Color ${refWords(a.target)} ${a.colorName}`;
     case 'scale':
