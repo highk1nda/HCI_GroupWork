@@ -62,7 +62,7 @@
  *   | { type: 'editDeform', id: string, before: Deform[], after: Deform[], label?: string }
  *   | { type: 'clear' }
  *   | { type: 'zoom', factor: number }
- *   | { type: 'orbit', degrees: number }
+ *   | { type: 'orbit', degrees: number, pitchDegrees?: number }
  *   | { type: 'undo' } | { type: 'redo' } | { type: 'save' }} Intent
  */
 

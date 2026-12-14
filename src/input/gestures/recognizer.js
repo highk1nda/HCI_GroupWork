@@ -4,6 +4,7 @@ import * as objects from '../../scene/objects.js';
 import * as selection from '../../scene/selection.js';
 import { cloneTransform, sameTransform } from '../../types.js';
 import * as recorder from './recorder.js';
+import { isControlling as handCursorControlling } from './handCursor.js';
 import * as store from './store.js';
 import {
   poseFeatures,
@@ -11,6 +12,7 @@ import {
   handSpread,
   wristCenter,
   palmCenter,
+  palmSize,
   HandLandmarkSmoother,
   classifyHands,
   movedTransform,
@@ -125,6 +127,26 @@ export function onFrame(hands, t) {
     return;
   }
   if (recorder.isRecording()) return recorder.feed(smoothed, t);
+
+// The virtual cursor owns pointing and selection gestures.
+// Prevent other gesture commands from firing at the same time.
+
+if (handCursorControlling() && !suppressed) {
+  finishSemanticControl();
+
+  poseTrigger.reset();
+  motionTrigger.reset();
+  poseDebouncer.reset();
+  semanticDebouncer.reset();
+
+  follow = null;
+  motions.clear();
+
+  prev = null;
+  return;
+}
+
+
   if (!FEATURES.gestures) return;
 
   // still or moving? (smoothed, with a gap between the two limits so it doesn't flicker)
@@ -257,14 +279,23 @@ function processSemanticControl(hands, classified, key, settings, update) {
   let action = null;
   if (key === 'pinch' && selectedId) action = 'move';
   else if (key === 'two-pinch') action = selectedId ? 'scale' : 'zoom';
-  else if (key === 'orbit-swipe' && classified.orbitSwipe) action = 'orbit';
+  else if (key === 'orbit-swipe' && classified.orbitSwipe) {
+  action = selectedId ? 'rotate' : 'orbit';
+  }
+
+
 
   if (!action) {
     const wasActive = !!semanticControl;
     if (wasActive) finishSemanticControl();
     return wasActive;
   }
-  if (semanticControl?.action !== action || semanticControl?.id !== selectedId) {
+  
+  if (
+    semanticControl?.action !== action ||
+    (semanticControl?.id ?? null) !== selectedId
+   ) {
+
     finishSemanticControl();
     beginSemanticControl(action, selectedId, getControlHands(action, classified, hands));
   }
@@ -278,21 +309,49 @@ function processSemanticControl(hands, classified, key, settings, update) {
 
 /** Use the open palm alone for fist/open orbit, even if the other hand is also visible. */
 function getControlHands(action, classified, hands) {
-  if (action !== 'orbit' || !classified.open) return hands;
-  return hands.filter((hand) => hand.label === classified.open.label);
+  if (!['orbit', 'rotate'].includes(action) || !classified.open) return hands;
+  return hands.filter(
+    (hand) => hand.label === classified.open.label
+  );
 }
+
+
+/** Calculate the open palm's angle. */
+function palmRoll(hand) {
+  const wrist = hand.points[0];
+  const knuckle = hand.points[9];
+
+  return Math.atan2(
+    knuckle.y - wrist.y,
+    knuckle.x - wrist.x
+  );
+}
+
+/** Calculate the shortest angle difference. */
+function angleDifference(now, before) {
+  const delta = now - before;
+
+  return Math.atan2(
+    Math.sin(delta),
+    Math.cos(delta)
+  );
+}
+
 
 /** Snapshot an object or camera gesture's clutch origin without applying any movement. */
 function beginSemanticControl(action, id, hands) {
   if (action === 'move' && id && objects.has(id)) {
     const data = objects.toData(id);
+    //records hand's initial size when you begin pinching
     semanticControl = {
       action,
       id,
       before: cloneTransform(data),
       last: cloneTransform(data),
       origin: wristCenter(hands),
+      originPalmSize: palmSize(hands),
     };
+
   } else if (action === 'scale' && id && objects.has(id)) {
     const data = objects.toData(id);
     semanticControl = {
@@ -305,8 +364,26 @@ function beginSemanticControl(action, id, hands) {
     };
   } else if (action === 'zoom') {
     semanticControl = { action, spread: handSpread(hands) };
+
+  } else if (action === 'rotate' && id && objects.has(id)) {
+    const before = cloneTransform(objects.toData(id));
+    semanticControl = {
+      action,
+      id,
+      before,
+      last: cloneTransform(before),
+      origin: palmCenter(hands[0]),
+      originRoll: palmRoll(hands[0]),
+    };
   } else if (action === 'orbit') {
-    semanticControl = { action, x: palmCenter(hands[0]).x };
+
+    const center = palmCenter(hands[0]);
+
+    semanticControl = {
+      action,
+      x: center.x,
+      y: center.y
+    };
   }
 }
 
@@ -314,11 +391,31 @@ function beginSemanticControl(action, id, hands) {
 function updateSceneFromGesture(hands, settings) {
   const state = semanticControl;
   if (!state || !hands.length) return;
+  
   if (state.action === 'move' && state.id && objects.has(state.id)) {
+    // Current hand position.
     const center = wristCenter(hands);
-    const after = movedTransform(state.before, state.origin, center, settings.movePerScreen);
+
+    // Estimate movement toward or away from the camera.
+    const currentPalmSize = palmSize(hands);
+
+    const depthRatio = state.originPalmSize > 0
+      ? currentPalmSize / state.originPalmSize
+      : 1;
+
+    // Calculate X, Y, and Z movement.
+    const after = movedTransform(
+      state.before,
+      state.origin,
+      center,
+      settings.movePerScreen * 0.5,
+      depthRatio
+    );
+
+    // Update the object's position.
     objects.apply(state.id, after);
     state.last = after;
+
   } else if (state.action === 'scale' && state.id && objects.has(state.id)) {
     const spread = handSpread(hands);
     const ratio = state.spread > 0 ? spread / state.spread : 1;
@@ -332,11 +429,77 @@ function updateSceneFromGesture(hands, settings) {
       if (Math.abs(factor - 1) > 0.002) dispatch({ type: 'zoom', factor }, 'gesture');
     }
     state.spread = spread;
+    
+  } else if (
+    state.action === 'rotate' &&
+    state.id &&
+    objects.has(state.id)
+  ) {
+    const hand = hands[0];
+    const center = palmCenter(hand);
+
+    // Rotation sensitivity.
+    const sensitivity =
+      (settings.orbitPerScreen * Math.PI / 180) * 0.45;
+
+    // Horizontal and vertical palm movement.
+    const dx = center.x - state.origin.x;
+    const dy = center.y - state.origin.y;
+
+    // Open-palm twisting.
+    const roll = angleDifference(
+      palmRoll(hand),
+      state.originRoll
+    );
+
+    // Calculate rotation around X, Y, and Z.
+    const after = {
+      ...state.before,
+      rotation: [
+        state.before.rotation[0] - dy * sensitivity,
+        state.before.rotation[1] + dx * sensitivity,
+        state.before.rotation[2] - roll,
+      ],
+    };
+
+    // Apply rotation to the selected object.
+    objects.apply(state.id, after);
+
+    // Save the latest rotation for Undo.
+    state.last = after;
+
   } else if (state.action === 'orbit') {
-    const x = palmCenter(hands[0]).x;
-    const degrees = orbitSwipeDegrees(state.x, x, settings.orbitPerScreen);
-    state.x = x;
-    if (Math.abs(degrees) > 0.05) dispatch({ type: 'orbit', degrees }, 'gesture');
+    // Track the open hand's position.
+    const center = palmCenter(hands[0]);
+
+    // Horizontal rotation: left and right.
+    const degrees = orbitSwipeDegrees(
+      state.x,
+      center.x,
+      settings.orbitPerScreen
+    );
+
+    // Vertical rotation: up and down.
+    const pitchDegrees =
+      (center.y - state.y) *
+      settings.orbitPerScreen *
+      0.5;
+
+    // Remember the hand's current position.
+    state.x = center.x;
+    state.y = center.y;
+
+    // Send both rotation values to the camera.
+    if (
+      Math.abs(degrees) > 0.05 ||
+      Math.abs(pitchDegrees) > 0.05
+    ) {
+      dispatch({
+        type: 'orbit',
+        degrees,
+        pitchDegrees
+      }, 'gesture');
+    }
   }
 }
 

@@ -95,6 +95,55 @@ export function onContextMenu(fn) {
   onRightClick = fn;
 }
 
+
+/**
+ * Open the existing context menu using the virtual hand mouse.
+ * Uses the cursor's screen position to find the 3D object.
+ */
+export function openContextMenuAt(clientX, clientY) {
+  if (paused || !renderer?.domElement) return;
+
+  const rect = renderer.domElement.getBoundingClientRect();
+
+  // Only allow right-clicks inside the 3D canvas.
+  if (
+    clientX < rect.left ||
+    clientX > rect.right ||
+    clientY < rect.top ||
+    clientY > rect.bottom ||
+    !rect.width ||
+    !rect.height
+  ) {
+    return;
+  }
+
+  // Convert the cursor's screen position to Three.js coordinates.
+  const ndc = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1
+  );
+
+  const raycaster = new THREE.Raycaster();
+  raycaster.setFromCamera(ndc, camera);
+
+  // Check which 3D object is underneath the cursor.
+  const hit = raycaster.intersectObjects(
+    objects.meshList(),
+    false
+  )[0];
+
+  const id = hit?.object?.userData?.id ?? null;
+
+  // Preserve multi-selection if the object is already selected.
+  if (id && !selectedIds.has(id)) {
+    set(id);
+  }
+
+  // Open the existing object context menu.
+  onRightClick(clientX, clientY);
+}
+
+
 /** Subscribe: fn runs when the selection or gizmo mode changes. @param {() => void} fn */
 export function onSelectionChange(fn) {
   listeners.push(fn);
@@ -307,19 +356,99 @@ function initPicking() {
   });
 
   // Open the object context menu with right-click.
-  el.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
+  
+  // Right-click menu opens only after a short RMB click.
+  // Holding RMB or dragging the camera will not open it.
+
+  let rightPress = null;
+
+  const RIGHT_CLICK_MAX_MS = 350;
+  const RIGHT_CLICK_MOVE_PX = 5;
+
+  // Remember when RMB is pressed.
+  el.addEventListener('pointerdown', (e) => {
+    if (paused || e.button !== 2) return;
+
+    rightPress = {
+      x: e.clientX,
+      y: e.clientY,
+      startTime: performance.now(),
+      moved: false
+    };
+  });
+
+  // Detect camera movement while holding RMB.
+  el.addEventListener('pointermove', (e) => {
+    if (!rightPress) return;
+
+    const distance = Math.hypot(
+      e.clientX - rightPress.x,
+      e.clientY - rightPress.y
+    );
+
+    if (distance > RIGHT_CLICK_MOVE_PX) {
+      rightPress.moved = true;
+    }
+  });
+
+  // Open the menu only when RMB is released quickly.
+  window.addEventListener('pointerup', (e) => {
+    if (e.button !== 2 || !rightPress) return;
+
+    const press = rightPress;
+    rightPress = null;
+
     if (paused) return;
+
+    const duration = performance.now() - press.startTime;
+
+    const distance = Math.hypot(
+      e.clientX - press.x,
+      e.clientY - press.y
+    );
+
+    const bounds = el.getBoundingClientRect();
+
+    const insideCanvas =
+      e.clientX >= bounds.left &&
+      e.clientX <= bounds.right &&
+      e.clientY >= bounds.top &&
+      e.clientY <= bounds.bottom;
+
+    // Ignore long holds, drags and releases outside the canvas.
+    if (
+      duration > RIGHT_CLICK_MAX_MS ||
+      press.moved ||
+      distance > RIGHT_CLICK_MOVE_PX ||
+      !insideCanvas
+    ) {
+      return;
+    }
 
     const id = pick(e);
 
-    // Preserve multiple selection when right-clicking a selected object.
+    // Keep multi-selection when clicking a selected object.
     if (id && !selectedIds.has(id)) {
       set(id);
     }
 
     onRightClick(e.clientX, e.clientY);
   });
+
+  // Cancel unfinished right-clicks.
+  window.addEventListener('pointercancel', () => {
+    rightPress = null;
+  });
+
+  window.addEventListener('blur', () => {
+    rightPress = null;
+  });
+
+  // Prevent the browser's default right-click menu.
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
 
   el.addEventListener('pointermove', (e) => {
     if (paused || e.buttons || gizmo.dragging) return;

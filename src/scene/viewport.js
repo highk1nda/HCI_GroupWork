@@ -19,7 +19,8 @@ export let controls;
 let container;
 /** @type {{ target: THREE.Vector3, position: THREE.Vector3 } | null} */
 let focusGoal = null;
-let orbitLeft = 0; // radians of orbit still to glide through
+let orbitLeft = 0; // Horizontal rotation
+let pitchLeft = 0; // Vertical rotation
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Set up the renderer, camera, controls, lights and grid inside `el`, then start drawing. @param {HTMLElement} el */
@@ -85,13 +86,46 @@ function resize() {
 function tick() {
   requestAnimationFrame(tick);
 
-  if (orbitLeft !== 0) {
-    // glide: turn a quarter of what's left each frame (all of it once it's tiny)
-    const step = Math.abs(orbitLeft) < 0.002 ? orbitLeft : orbitLeft * 0.25;
-    orbitLeft -= step;
-    // spin the camera's offset from the center around the vertical axis
-    const offset = camera.position.clone().sub(controls.target).applyAxisAngle(UP, step);
-    camera.position.copy(controls.target).add(offset);
+  if (orbitLeft !== 0 || pitchLeft !== 0) {
+    // Smooth horizontal rotation.
+    const yawStep =
+      Math.abs(orbitLeft) < 0.002
+        ? orbitLeft
+        : orbitLeft * 0.25;
+    // Smooth vertical rotation.
+    const pitchStep =
+      Math.abs(pitchLeft) < 0.002
+        ? pitchLeft
+        : pitchLeft * 0.25;
+    orbitLeft -= yawStep;
+    pitchLeft -= pitchStep;
+    // Rotate horizontally around the Y-axis.
+    const offset = camera.position
+      .clone()
+      .sub(controls.target)
+      .applyAxisAngle(UP, yawStep);
+    // Convert camera position into spherical coordinates.
+    const spherical = new THREE.Spherical()
+      .setFromVector3(offset);
+
+    const oldPhi = spherical.phi;
+    // Rotate vertically while preventing camera flipping.
+    spherical.phi = THREE.MathUtils.clamp(
+      oldPhi + pitchStep,
+      controls.minPolarAngle + 0.001,
+      controls.maxPolarAngle - 0.001
+    );
+    // Stop vertical rotation at the angle limit.
+    if (
+      pitchStep !== 0 &&
+      Math.abs(spherical.phi - oldPhi) < 0.000001
+    ) {
+      pitchLeft = 0;
+    }
+    // Update camera position.
+    camera.position.copy(controls.target).add(
+      offset.setFromSpherical(spherical)
+    );
   }
 
   if (focusGoal) {
@@ -126,9 +160,12 @@ export function zoomBy(factor) {
  * Turn the camera around the scene's center, smoothly. Positive = the same way as
  * dragging the mouse to the left with the left button.
  */
-export function orbitBy(degrees) {
+export function orbitBy(degrees, pitchDegrees = 0) {
   focusGoal = null;
+  // Horizontal rotation.
   orbitLeft += THREE.MathUtils.degToRad(degrees);
+  // Vertical rotation.
+  pitchLeft += THREE.MathUtils.degToRad(pitchDegrees);
 }
 
 /** Call `fn` with the new zoom % whenever the camera moves. @param {(percent: number) => void} fn */

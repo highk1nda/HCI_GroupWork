@@ -4,6 +4,7 @@ import * as camera from '../input/camera.js';
 import * as store from '../input/gestures/store.js';
 import * as recorder from '../input/gestures/recorder.js';
 import * as recognizer from '../input/gestures/recognizer.js';
+import * as handCursor from '../input/gestures/handCursor.js';
 import { nearestOtherShape } from '../input/gestures/poseMatcher.js';
 import { shapeIcons } from '../scene/presets.js';
 import { drawHands, drawHoldRing, handsCenter } from './handDraw.js';
@@ -184,8 +185,51 @@ function renderMain() {
   ui.view = 'main';
   setStage(ui.testing ? { hint: 'Test mode: nothing is created' } : {});
   const icons = shapeIcons();
+  
   const s = store.settings();
+  const trained = handCursor.counts();
+
   ui.panel.innerHTML = `
+    <section class="hs-cursor">
+      <h3>
+        Virtual mouse
+        <span>works with either hand</span>
+      </h3>
+
+      
+      <p class="hs-tip">
+        Point with one hand to move the cursor anywhere in the app.
+        Use the OTHER hand: thumbs-up = left click, fist = right click.
+        Record each pose with ONE hand visible; then use two hands together.
+      </p>
+
+
+      <div class="hs-buttons">
+        <button type="button" data-cursor="point">
+          Record Move (${trained.point})
+        </button>
+
+        <button type="button" data-cursor="select">
+          Record Left Click (${trained.select})
+        </button>
+
+        <button type="button" data-cursor="right">
+          Record Right Click (${trained.right})
+        </button>
+
+
+        <button type="button" data-cursor="reset">
+          Reset virtual mouse
+        </button>
+      </div>
+
+      <p class="hs-tip" data-cursor-status>
+        ${handCursor.isReady()
+          ? 'Ready: point with one hand; use the other hand for thumbs-up left click or recorded fist right click.'
+          : 'Record Move and Left Click to enable the virtual mouse. Right Click is optional.'}
+      </p>
+    </section>
+
     <section>
       <h3 class="hs-h3-row">Shapes <span>still poses</span>
         <button type="button" class="hs-test-toggle ${ui.testing ? 'on' : ''}" aria-pressed="${ui.testing}">${ui.testing ? 'Stop test' : 'Test'}</button>
@@ -264,7 +308,7 @@ function renderMain() {
         <input type="range" data-set="semanticFrames" min="1" max="10" step="1" value="${s.semanticFrames}" /></label>
       <label class="hs-slider">Pinch movement sensitivity <output data-out="movePerScreen">${s.movePerScreen.toFixed(1)}</output>
         <input type="range" data-set="movePerScreen" min="0.5" max="60" step="0.5" value="${s.movePerScreen}" />
-        <small>World units for a full screen sweep; higher values move the object farther.</small></label>
+        <small>One-hand pinch: left/right = X, raise/lower = Y, closer/farther from camera = approximate Z. Lower values move the object more gently.</small></label>
       <label class="hs-slider">Fist + open-palm swipe orbit sensitivity <output data-out="orbitPerScreen">${s.orbitPerScreen.toFixed(0)}°</output>
         <input type="range" data-set="orbitPerScreen" min="60" max="1440" step="10" value="${s.orbitPerScreen}" /></label>
     </section>
@@ -324,6 +368,27 @@ function renderMain() {
     });
     motionRows.append(row);
   }
+
+    // Record the user's pointing and selection gestures.
+  ui.panel.querySelectorAll('button[data-cursor]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const kind = button.dataset.cursor;
+
+      if (kind === 'reset') {
+        handCursor.clearCalibration();
+        renderMain();
+        return;
+      }
+
+      const result = handCursor.capture(kind);
+
+      if (result.ok) {
+        renderMain();
+      }
+
+      toast(result.message);
+    });
+  });
 
   ui.panel.querySelector('.hs-test-toggle').addEventListener('click', () => setTesting(!ui.testing));
 

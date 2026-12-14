@@ -1891,3 +1891,223 @@ button.source-option:hover:not(:disabled) {
   background: rgba(255, 152, 0, 0.12);
   pointer-events: none;
 }
+
+/* =========================================
+   VIRTUAL HAND MOUSE
+   ========================================= */
+
+/* Virtual cursor controlled by hand gestures */
+.hand-cursor {
+  position: absolute;
+  z-index: 31;
+
+  width: 24px;
+  height: 24px;
+
+  transform: translate(-50%, -50%);
+
+  border: 3px solid #1e6fe0;
+  border-radius: 50%;
+
+  background: rgba(255, 255, 255, 0.65);
+
+  box-shadow:
+    0 0 0 2px #fff,
+    0 2px 6px rgba(0, 0, 0, 0.25);
+
+  pointer-events: none;
+}
+
+/* Hide the cursor when no gesture is detected */
+.hand-cursor[hidden] {
+  display: none;
+}
+
+/* Green cursor when Select gesture is detected */
+.hand-cursor.selecting {
+  background: rgba(67, 160, 71, 0.4);
+  border-color: #2e7d32;
+}
+
+/* Virtual Mouse section in Hand settings */
+.hs-cursor {
+  border: 1.5px solid var(--accent);
+  background: var(--accent-soft);
+
+  padding: 10px;
+  border-radius: 10px;
+}
+
+
+
+/* =========================================
+   TWO-HAND VIRTUAL MOUSE UPGRADE
+   ========================================= */
+
+/* Allow the virtual cursor to move across the entire app */
+.hand-cursor {
+  position: fixed;
+  z-index: 9999;
+}
+
+/* Highlight the virtual cursor over clickable controls */
+.hand-cursor.over-control {
+  box-shadow: 0 0 0 4px rgba(30, 111, 224, 0.2);
+}
+
+/* Orange cursor when performing Right Click */
+.hand-cursor.right-clicking {
+  border-color: #e67e22;
+  background: rgba(230, 126, 34, 0.35);
+}
+
+/* Highlight controls hovered by the virtual mouse */
+button.hand-hover:not(:disabled),
+a.hand-hover,
+input.hand-hover:not(:disabled),
+select.hand-hover:not(:disabled),
+textarea.hand-hover:not(:disabled),
+[role="button"].hand-hover,
+label.hand-hover {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Make hovered colors slightly larger */
+.swatch.hand-hover {
+  transform: scale(1.16);
+}
+
+
+/* =========================================
+   DYNAMIC KEYBOARD SHORTCUTS STATUS BAR
+   ========================================= */
+
+/* Keep the zoom controls on the right */
+.statusbar {
+  align-items: flex-start;
+}
+
+/* Selection status and shortcuts */
+.status-details {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+}
+
+/* Selection information */
+.status-details .status-text {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* All shortcut groups */
+.shortcut-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 14px;
+  min-width: 0;
+}
+
+/* Individual group: General, Selected, View, Edit */
+.shortcut-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Group heading */
+.shortcut-group-label {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+  margin-right: 3px;
+}
+
+/* Individual shortcut chip */
+.shortcut-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+
+  padding: 3px 6px;
+
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--card);
+
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* Keyboard key inside shortcut chip */
+.shortcut-chip kbd {
+  display: inline-block;
+  padding: 2px 4px;
+
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+
+  background: #f3f2ee;
+
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+/* Currently active gizmo mode: W, E or R */
+.shortcut-chip.is-current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: #0d3f86;
+}
+
+.shortcut-chip.is-current kbd {
+  border-color: var(--accent);
+  background: #fff;
+  color: var(--accent);
+}
+
+/* Shortcuts that are currently unavailable */
+.shortcut-chip.is-unavailable {
+  opacity: 0.4;
+}
+
+/* Keep zoom buttons aligned on the right */
+.statusbar .zoom {
+  flex-shrink: 0;
+  align-self: center;
+}
+
+/* Allow shortcuts to wrap on smaller screens */
+@media (max-width: 760px) {
+  .statusbar {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .status-details {
+    flex-basis: 100%;
+  }
+
+  .shortcut-hints {
+    gap: 6px 10px;
+  }
+
+  .shortcut-chip {
+    font-size: 10px;
+  }
+
+  .statusbar .zoom {
+    margin-left: auto;
+  }
+}
