@@ -3,8 +3,8 @@
 
 # 3D Demo — HCI Group Work
 
-A small browser 3D editor you can control with mouse + keyboard, chat, voice and hand gestures.
-How the code works: [plan_folders/HOW-IT-WORKS.md](plan_folders/HOW-IT-WORKS.md).
+A small browser 3D editor which you can control with mouse + keyboard, chat, voice and hand gestures.
+
 
 ## Run it
 
