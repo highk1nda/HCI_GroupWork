@@ -381,3 +381,16 @@ Next week: Complete the documentation and send the project to lecturer
 Improvements: None
 
 Logged by Nauris
+
+15.12.2026
+
+Created the main document for the final report: title page, table of contents, introduction and conclusion. Moved it to Google Docs so everyone can add their own section.
+Checked the report and the presentation slides before the final presentation.
+Checked all graphs against our data so the numbers in the presentation are correct.
+Prepared a speech for the final presentation, following the lecturer's tips: what the project is and who it is for, how we tested, results, analysis, and link to HCI theory (Bolt multimodality, "gorilla arm" fatigue, ISO 9241-11).
+Final presentation was held.
+
+Next week: Finish the report and send the project to the lecturer.
+Improvements: None
+
+Logged by Zura
