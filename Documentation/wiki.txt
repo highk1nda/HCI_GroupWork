@@ -394,3 +394,12 @@ Next week: Finish the report and send the project to the lecturer.
 Improvements: None
 
 Logged by Zura
+
+17.12.2026
+
+Created and managed the tables with the data from evaluation.
+Wrote the Evaluation section of the report and the accessibility section in Implementation.
+Worked on the slides and created the graphs.
+Tested the program with a computer science student.
+
+Logged by Daniel
