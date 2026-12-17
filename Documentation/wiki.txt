@@ -398,8 +398,35 @@ Logged by Zura
 17.12.2026
 
 Created and managed the tables with the data from evaluation.
-Wrote the Evaluation section of the report and the accessibility section in Implementation.
+Wrote the Evaluation section of the report and the accessibility section in Design.
 Worked on the slides and created the graphs.
 Tested the program with a computer science student.
 
 Logged by Daniel
+
+17.12.2026
+
+Managed and overviewed if everything was right with the report document.
+Helped Zura decide how we should split the job writing the report.
+Managed Design part in the report.
+With help of others created the final presentation.
+Created the graphs of each meassurement for the presentation and the average meassurements.
+Wrote my part in Design part in the report (3.1, 3.2) and introduction of design part. 
+Wrote conclusions in 3.4 about the accessibility
+
+Logged by Nauris
+
+
+17.12.2026
+
+We had last meeting, Nauris with Zura told everyone how we are gonna write the report.
+Zura's and Nauris's plan was that each category where person was the lead, should write that part and if there were parts which others did, they should inform them to do that part.
+Zura created the document and with help of Nauris managaged it. Aswell as if needed fixed wordings.
+Nauris created video which shows how our program works.
+Thobeka wrote Research part, Nauris Design part, Daniel wrote Evaluation part and 3.4 in Design, Anton wrote Implementation part and 3.3 in Design
+When everyone completed their part in report, the report, code and video was sent to Lecturer.
+
+Thobeka started to write 200 word abstract for our program for UG conference.
+
+Next week/steps: Send in our project to lecture and to conference
+Improvements: None
