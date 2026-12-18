@@ -423,7 +423,7 @@ We had last meeting, Nauris with Zura told everyone how we are gonna write the r
 Zura's and Nauris's plan was that each category where person was the lead, should write that part and if there were parts which others did, they should inform them to do that part.
 Zura created the document and with help of Nauris managaged it. Aswell as if needed fixed wordings.
 Nauris created video which shows how our program works.
-Thobeka wrote Research part, Nauris Design part, Daniel wrote Evaluation part and 3.4 in Design, Anton wrote Implementation part and 3.3 in Design
+Thobeka wrote Research part, Nauris Design part, Daniel wrote Evaluation part and 3.4 in Design, Anton wrote Implementation part
 When everyone completed their part in report, the report, code and video was sent to Lecturer.
 
 Thobeka started to write 200 word abstract for our program for UG conference.
